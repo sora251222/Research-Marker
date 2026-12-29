@@ -11,7 +11,9 @@
     "prebuild": "npm run copy-pdfjs-assets",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests",
+    "test:browser": "node tests/browser/run.mjs",
+    "check": "npm test && npm run build && npm run test:browser"
   },
   "devDependencies": {
     "vite": "8.3.8",

@@ -70,11 +70,6 @@ export function initImportPanel({ onSaved }) {
   });
 }
 
-/** 確認中・保存中かどうか（ほかの画面部品が二重の取り込みを防ぐために使う） */
-export function isImportBusy() {
-  return isBusy;
-}
-
 /** ファイルが選ばれたときに呼ぶ。内容を調べて、保存前の確認を表示する */
 export async function startImport(fileList) {
   const files = Array.from(fileList ?? []);

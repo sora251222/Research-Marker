@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><title>browser check: citation</title>
+<style>body{margin:0;font:13px sans-serif}#frames{display:flex;gap:12px;background:#999;padding:8px}iframe{border:0;background:#fff;height:1000px}pre{white-space:pre-wrap;margin:8px}</style>
+</head><body>
+<pre id="results">running...</pre>
+<div id="frames"></div>
+<script type="module">
+// 【重要】この確認は保存データを消してから始まる。普段使う 5173 番で開いたときは、何もせずに止める
+if (location.port !== '5199') {
+  document.getElementById('results').textContent = '保存データを守るため停止しました。npm run test:browser で実行してください。';
+  throw new Error('test only');
+}
+const out = [];
+const show = () => { document.getElementById('results').textContent = out.join('\n') + '\n(in progress)'; };
+const check = (name, cond, detail = '') => { out.push((cond ? 'OK  ' : 'NG  ') + name + (cond || !detail ? '' : `  [${detail}]`)); show(); };
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const errors = [];
+async function waitFor(fn, timeout = 15000) {
+  const start = Date.now();
+  while (Date.now() - start < timeout) { try { if (fn()) return true; } catch {} await wait(100); }
+  return false;
+}
+async function openFrame(src, width) {
+  const f = document.createElement('iframe');
+  f.style.width = width + 'px';
+  document.getElementById('frames').append(f);
+  await new Promise((r) => { f.onload = r; f.src = src; });
+  hook(f);
+  await wait(500);
+  return f;
+}
+function hook(f) {
+  f.contentWindow.addEventListener('error', (e) => errors.push('error: ' + e.message));
+  f.contentWindow.addEventListener('unhandledrejection', (e) => errors.push('rejection: ' + (e.reason?.message ?? e.reason)));
+}
+async function importFile(f, path, title) {
+  const d = f.contentDocument, w = f.contentWindow;
+  const dt = new w.DataTransfer();
+  dt.items.add(new w.File([await (await fetch('/tests/private/phase2/' + path)).blob()], path, { type: 'application/pdf' }));
+  const input = d.getElementById('file-input');
+  input.files = dt.files;
+  input.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await waitFor(() => !d.getElementById('import-panel').hidden);
+  d.getElementById('import-title').value = title;
+  d.getElementById('import-save').click();
+  await waitFor(() => d.getElementById('upload-status').classList.contains('status-message--success'));
+  await wait(300);
+}
+async function openPaper(f, title) {
+  const d = f.contentDocument;
+  f.contentWindow.location.hash = '#/library';
+  await wait(200);
+  const oldSurface = d.querySelector('#document-display .page-surface'); // 前の論文の表示が残っている間は、開いたとみなさない
+  [...d.querySelectorAll('#paper-list a')].find((a) => a.textContent.includes(title)).click();
+  await waitFor(() => { const s = d.querySelector('#document-display .page-surface'); return s && s !== oldSurface; });
+  await wait(400);
+}
+function fill(d, w, values) {
+  for (const [id, value] of Object.entries(values)) {
+    const el = d.getElementById(id);
+    el.value = value;
+    el.dispatchEvent(new w.Event('input', { bubbles: true }));
+  }
+}
+const citation = (d) => d.getElementById('citation-output').textContent;
+async function setControl(d, w, id, value) {
+  const el = d.getElementById(id);
+  if (el.type === 'checkbox') el.checked = value; else el.value = value;
+  el.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await wait(100);
+}
+
+try {
+  await Promise.race([new Promise((r) => { const q = indexedDB.deleteDatabase('research-marker-local'); q.onsuccess = q.onerror = q.onblocked = r; }), wait(3000)]);
+  localStorage.clear();
+  const pc = await openFrame('/#/upload', 1280);
+  let d = pc.contentDocument, w = pc.contentWindow;
+  await importFile(pc, 'text-2col.pdf', '参考文献テスト');
+  await openPaper(pc, '参考文献テスト');
+
+  // ---- 初期状態：タイトルだけ ----
+  check('初期：書誌情報は「未入力」表示', d.querySelector('#bibliography').textContent.includes('未入力') && d.querySelector('#bibliography dd').textContent === '参考文献テスト');
+  check('初期：参考文献はタイトルだけ・不足を表示', citation(d) === '参考文献テスト.' && d.getElementById('citation-missing').textContent.includes('著者、略誌名、発行年'));
+  check('初期：不足があるとコピーできない', d.getElementById('citation-copy').disabled);
+  check('初期：書式は国内形式（自動）', d.getElementById('citation-style-label').textContent.includes('国内形式（自動）'));
+
+  // ---- 入力エラー ----
+  d.getElementById('bib-edit').click();
+  check('編集：フォームが開く', !d.getElementById('bib-form').hidden && d.getElementById('bib-edit').disabled);
+  fill(d, w, { 'bib-year': '24' });
+  d.getElementById('bib-save').click();
+  await wait(200);
+  check('入力エラー：発行年の形が違うと保存しない', !d.getElementById('bib-form-error').hidden && d.getElementById('bib-form-error').textContent.includes('4 桁') && !d.getElementById('bib-form').hidden);
+
+  // ---- 書誌情報を入力（著者7名） ----
+  fill(d, w, {
+    'bib-title': '2型糖尿病患者における網膜症の長期経過に関する後ろ向き検討',
+    'bib-authors': '山田太郎\n鈴木花子\n佐藤一郎\n田中次郎\n高橋三郎\n伊藤四郎\n渡辺五郎',
+    'bib-journal': 'サンプル医学雑誌',
+    'bib-journal-abbr': 'サンプル医誌',
+    'bib-year': '2024',
+    'bib-volume': '12',
+    'bib-issue': '3',
+    'bib-page-start': '100',
+    'bib-page-end': '108',
+    'bib-doi': 'https://doi.org/10.9999/sample.2026.001',
+  });
+  d.getElementById('bib-save').click();
+  await waitFor(() => !d.getElementById('bib-status').hidden);
+  check('保存：完了の表示とフォームを閉じる', d.getElementById('bib-status').textContent.includes('保存しました') && d.getElementById('bib-form').hidden);
+  const expectedDomestic = '山田太郎, 鈴木花子, 佐藤一郎, 田中次郎, 高橋三郎, 伊藤四郎, et al. 2型糖尿病患者における網膜症の長期経過に関する後ろ向き検討. サンプル医誌. 2024;12(3):100-108.';
+  check('参考文献：国内形式・7名以上は6名＋et al.・ページは省略しない', citation(d) === expectedDomestic, citation(d));
+  check('参考文献：必須項目がそろうとコピーできる', !d.getElementById('citation-copy').disabled && d.getElementById('citation-missing').hidden);
+  check('書誌情報：DOI の URL 形式を取り除いて保存', d.querySelector('#bibliography').textContent.includes('10.9999/sample.2026.001') && !d.querySelector('#bibliography').textContent.includes('https://'));
+  check('書誌情報：取得元「手入力」を表示', d.querySelector('#bibliography').textContent.includes('手入力'));
+  check('見出し：新しいタイトルに更新', d.getElementById('viewer-heading').textContent.startsWith('2型糖尿病患者'));
+
+  // ---- コピー ----
+  d.getElementById('citation-copy').click();
+  await wait(400);
+  const copyStatus = d.getElementById('citation-copy-status').textContent;
+  check('コピー：結果を表示（成功、または手動コピーの案内）', copyStatus.includes('コピーしました') || copyStatus.includes('自動でコピーできませんでした'), copyStatus);
+  out.push('  （コピーの結果：' + copyStatus + '）');
+
+  // ---- 設定 ----
+  await setControl(d, w, 'citation-etal', 'ほか');
+  check('設定：7名以上を「ほか」', citation(d).includes('伊藤四郎, ほか. 2型'));
+  await setControl(d, w, 'citation-abbreviate-pages', true);
+  check('設定：ページを省略形（100-8）', citation(d).endsWith('2024;12(3):100-8.'));
+  await setControl(d, w, 'citation-include-doi', true);
+  check('設定：DOI を付ける', citation(d).endsWith('100-8. doi:10.9999/sample.2026.001'));
+  await setControl(d, w, 'citation-style', 'nlm');
+  check('設定：NLM形式で英語表記がないと不足を表示しコピー不可', d.getElementById('citation-missing').textContent.includes('著者（英語表記）') && d.getElementById('citation-copy').disabled && !citation(d).includes('山田'));
+
+  // NLM 用の英語表記を入力
+  d.getElementById('bib-edit').click();
+  d.querySelector('.bib-form__nlm').open = true;
+  fill(d, w, {
+    'bib-title-en': 'Long-term course of retinopathy in patients with type 2 diabetes',
+    'bib-authors-en': 'Yamada T\nSuzuki H',
+    'bib-journal-abbr-nlm': 'Sample Igaku Zasshi',
+  });
+  d.getElementById('bib-save').click();
+  await waitFor(() => d.getElementById('bib-form').hidden);
+  check('NLM形式：日本語論文は英訳タイトルを [ ] で囲み Japanese.', citation(d) === 'Yamada T, Suzuki H. [Long-term course of retinopathy in patients with type 2 diabetes]. Sample Igaku Zasshi. 2024;12(3):100-8. Japanese. doi:10.9999/sample.2026.001', citation(d));
+
+  // ---- 再読み込み後も残る ----
+  pc.contentWindow.location.reload();
+  await new Promise((r) => { pc.onload = r; });
+  hook(pc);
+  d = pc.contentDocument; w = pc.contentWindow;
+  await wait(600);
+  await openPaper(pc, '2型糖尿病患者における網膜症');
+  check('再読み込み後：書誌情報と設定（NLM形式・省略・DOI）が残る', citation(d).startsWith('Yamada T, Suzuki H. [Long-term') && d.getElementById('citation-style').value === 'nlm' && d.getElementById('citation-abbreviate-pages').checked);
+  w.location.hash = '#/library';
+  await wait(300);
+  check('ライブラリ：著者・略誌名・発行年を表示', d.querySelector('#paper-list').textContent.includes('山田太郎, 鈴木花子, 佐藤一郎 ほか') && d.querySelector('#paper-list').textContent.includes('サンプル医誌') && d.querySelector('#paper-list').textContent.includes('2024年'));
+  const search = d.getElementById('search-input');
+  search.value = '渡辺'; search.dispatchEvent(new w.Event('input', { bubbles: true }));
+  check('検索：入力した著者名で見つかる', d.querySelectorAll('#paper-list li').length === 1);
+  search.value = ''; search.dispatchEvent(new w.Event('input', { bubbles: true }));
+
+  // ---- 英語論文は自動で NLM 形式 ----
+  await setControl(d, w, 'citation-style', 'auto');
+  w.location.hash = '#/upload';
+  await importFile(pc, 'mixed.pdf', 'English paper');
+  await openPaper(pc, 'English paper');
+  d.getElementById('bib-edit').click();
+  fill(d, w, { 'bib-language': 'en', 'bib-authors': 'Halpern SD\nUbel PA\nCaplan AL', 'bib-title': 'Solid-organ transplantation in HIV-infected patients', 'bib-journal-abbr': 'N Engl J Med', 'bib-year': '2002', 'bib-volume': '347', 'bib-issue': '4', 'bib-page-start': '284', 'bib-page-end': '287', 'bib-doi': '' });
+  d.getElementById('bib-language').dispatchEvent(new w.Event('change', { bubbles: true }));
+  d.getElementById('bib-save').click();
+  await waitFor(() => d.getElementById('bib-form').hidden);
+  check('英語論文：自動でNLM形式（ICMJEの例文と同じ）', citation(d) === 'Halpern SD, Ubel PA, Caplan AL. Solid-organ transplantation in HIV-infected patients. N Engl J Med. 2002;347(4):284-7.' && d.getElementById('citation-style-label').textContent.includes('NLM形式（自動）'), citation(d));
+
+  // ---- スマホ幅 ----
+  const sp = await openFrame('/#/library', 375);
+  await waitFor(() => sp.contentDocument.querySelectorAll('#paper-list li').length === 2, 5000);
+  await openPaper(sp, 'Solid-organ');
+  sp.contentDocument.getElementById('bib-edit').click();
+  await wait(200);
+  check('スマホ：編集フォームを開いても横スクロールなし', sp.contentDocument.documentElement.scrollWidth <= sp.contentDocument.documentElement.clientWidth);
+
+  check('JavaScript エラーなし', errors.length === 0, errors.join(' | '));
+} catch (e) {
+  out.push('EXCEPTION ' + e.message + '\n' + e.stack);
+}
+document.getElementById('results').textContent = out.join('\n') + '\nDONE';
+</script>
+</body></html>

@@ -1,7 +1,7 @@
 // アプリ全体の状態（今どの画面か、どんな論文があるか等）を1か所で持つ。
 
 export const appState = {
-  // 論文の一覧（IndexedDB から読み込む。src/ui/library.js の refreshLibrary）
+  // 論文の一覧（IndexedDB から読み込む。src/ui/library.js の loadPapers）
   papers: [],
   // 論文検索欄に入力されている文字
   searchQuery: '',

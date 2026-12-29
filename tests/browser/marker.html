@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><title>browser check: marker</title>
+<style>body{margin:0;font:13px sans-serif}#frames{display:flex;gap:12px;align-items:flex-start;background:#999;padding:8px}iframe{border:0;background:#fff;height:1000px}pre{white-space:pre-wrap;margin:8px}</style>
+</head><body>
+<pre id="results">running...</pre>
+<div id="frames"></div>
+<script type="module">
+// 【重要】この確認は保存データを消してから始まる。普段使う 5173 番で開いたときは、何もせずに止める
+if (location.port !== '5199') {
+  document.getElementById('results').textContent = '保存データを守るため停止しました。npm run test:browser で実行してください。';
+  throw new Error('test only');
+}
+const out = [];
+const show = () => { document.getElementById('results').textContent = out.join('\n') + '\n(in progress)'; };
+const check = (name, cond, detail = '') => { out.push((cond ? 'OK  ' : 'NG  ') + name + (cond || !detail ? '' : `  [${detail}]`)); show(); };
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const errors = [];
+const BASE = '/tests/private/phase2/';
+const near = (a, b, tol) => Math.abs(a - b) <= tol;
+
+async function waitFor(fn, timeout = 15000) {
+  const start = Date.now();
+  while (Date.now() - start < timeout) { try { if (fn()) return true; } catch {} await wait(100); }
+  return false;
+}
+async function openFrame(src, width) {
+  const f = document.createElement('iframe');
+  f.style.width = width + 'px';
+  document.getElementById('frames').append(f);
+  await new Promise((r) => { f.onload = r; f.src = src; });
+  hook(f);
+  await wait(500);
+  return f;
+}
+function hook(f) {
+  f.contentWindow.addEventListener('error', (e) => errors.push('error: ' + e.message));
+  f.contentWindow.addEventListener('unhandledrejection', (e) => errors.push('rejection: ' + (e.reason?.message ?? e.reason)));
+  const orig = f.contentWindow.console.error;
+  f.contentWindow.console.error = (...a) => { errors.push('console.error: ' + a.join(' ')); orig.apply(f.contentWindow.console, a); };
+}
+async function importFile(f, path, title) {
+  const d = f.contentDocument, w = f.contentWindow;
+  const dt = new w.DataTransfer();
+  dt.items.add(new w.File([await (await fetch(BASE + path)).blob()], path, { type: 'application/pdf' }));
+  const input = d.getElementById('file-input');
+  input.files = dt.files;
+  input.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await waitFor(() => !d.getElementById('import-panel').hidden);
+  d.getElementById('import-title').value = title;
+  d.getElementById('import-save').click();
+  await waitFor(() => d.getElementById('upload-status').classList.contains('status-message--success'));
+  await wait(300);
+}
+async function openPaper(f, title) {
+  const d = f.contentDocument;
+  f.contentWindow.location.hash = '#/library';
+  await wait(200);
+  const oldSurface = d.querySelector('#document-display .page-surface'); // 前の論文の表示が残っている間は、開いたとみなさない
+  [...d.querySelectorAll('#paper-list a')].find((a) => a.textContent.includes(title)).click();
+  await waitFor(() => { const s = d.querySelector('#document-display .page-surface'); return s && s !== oldSurface; });
+  await wait(400);
+}
+const surfaceOf = (d) => d.querySelector('#document-display .page-surface');
+const textSpans = (d) => [...d.querySelectorAll('#document-display .textLayer span')];
+
+/** 指定した文字列を含む span の中で、その文字列だけを選ぶ */
+function selectText(f, needle) {
+  const d = f.contentDocument;
+  const span = textSpans(d).find((s) => s.textContent.includes(needle));
+  if (!span) return null;
+  const node = span.firstChild;
+  const start = node.textContent.indexOf(needle);
+  const range = d.createRange();
+  range.setStart(node, start);
+  range.setEnd(node, start + needle.length);
+  const sel = f.contentWindow.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+  return range;
+}
+/** i 番目の span の先頭から j 番目の span の最後までを選ぶ（複数の span にまたがる選択） */
+function selectSpanRange(f, i, j) {
+  const d = f.contentDocument;
+  const spans = textSpans(d);
+  const range = d.createRange();
+  range.setStart(spans[i].firstChild, 0);
+  range.setEnd(spans[j].firstChild, spans[j].textContent.length);
+  const sel = f.contentWindow.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+  return range;
+}
+/** word を含む十分に長い span から、len 文字の対象文字列を取り出す */
+function pickNeedle(d, word, len) {
+  const span = textSpans(d).find((s) => s.textContent.includes(word) && s.textContent.length - s.textContent.indexOf(word) >= len);
+  if (!span) return null;
+  const text = span.textContent;
+  return text.substr(text.indexOf(word), len);
+}
+function unionRect(rects) {
+  const list = [...rects].filter((r) => r.width > 0);
+  return { left: Math.min(...list.map((r) => r.left)), top: Math.min(...list.map((r) => r.top)), right: Math.max(...list.map((r) => r.right)), bottom: Math.max(...list.map((r) => r.bottom)) };
+}
+async function readHighlights() {
+  const db = await new Promise((r, j) => { const q = indexedDB.open('research-marker-local'); q.onsuccess = () => r(q.result); q.onerror = () => j(q.error); });
+  const all = await new Promise((r) => { const q = db.transaction('highlights').objectStore('highlights').getAll(); q.onsuccess = () => r(q.result); });
+  db.close();
+  return all;
+}
+
+try {
+  await Promise.race([new Promise((r) => { const q = indexedDB.deleteDatabase('research-marker-local'); q.onsuccess = q.onerror = q.onblocked = r; }), wait(3000)]);
+  const pc = await openFrame('/#/upload', 1280);
+  let d = pc.contentDocument;
+  await importFile(pc, 'text-2col.pdf', '網膜症マーカーテスト');
+  await importFile(pc, 'scan-only.pdf', 'スキャンテスト');
+  check('準備：2件取り込み', d.querySelectorAll('#paper-list li').length === 2);
+
+  await openPaper(pc, '網膜症マーカーテスト');
+  await waitFor(() => textSpans(d).length > 10);
+  check('テキストレイヤー：日本語の文字を重ねている', textSpans(d).length > 10 && d.querySelector('.textLayer').textContent.includes('糖尿病'));
+  check('ページの状態：マーカーを引ける', d.getElementById('ocr-status').textContent.includes('マーカーを引けます') && d.getElementById('marker-page-note').hidden);
+  check('初期：マーカーなし・追加ボタンは無効', d.getElementById('marker-list').textContent.includes('まだマーカーがありません') && d.getElementById('add-marker-button').disabled);
+
+  // ---- 1つ目：選択 → 色のメニュー（緑） ----
+  out.push('  span数：' + textSpans(d).length + '／例：' + textSpans(d).slice(0, 6).map((s) => JSON.stringify(s.textContent)).join(' '));
+  // タイトルの最初の3つの span にまたがって選ぶ（span の区切りをまたぐ選択）
+  const range1 = selectSpanRange(pc, 0, 2);
+  const needle1 = pc.contentWindow.getSelection().toString();
+  out.push('  （1つ目の対象：' + needle1 + '）');
+  check('選択：3つの span にまたがって選べる', needle1.length > 10);
+  await waitFor(() => !d.getElementById('selection-toolbar').hidden);
+  const toolbar = d.getElementById('selection-toolbar');
+  check('選択：近くに色のメニューが出る', !toolbar.hidden && !d.getElementById('add-marker-button').disabled);
+  const tb = toolbar.getBoundingClientRect(), sr = unionRect(range1.getClientRects());
+  check('色のメニュー：選んだ文字の近く（上または下）', near(tb.bottom, sr.top - 8, 3) || near(tb.top, sr.bottom + 8, 3), `${tb.top},${tb.bottom} vs ${sr.top},${sr.bottom}`);
+  const expectedRect = sr;
+  toolbar.querySelector('button[data-color="green"]').click();
+  await waitFor(() => d.getElementById('marker-status').classList.contains('status-message--success'));
+  check('保存：完了の表示', d.getElementById('marker-status').textContent.includes('保存しました'));
+  check('保存：一覧に1件', d.querySelectorAll('#marker-list .marker-item').length === 1 && d.getElementById('marker-count').textContent === '（1）');
+  check('保存：選択が解除され、メニューが消える', pc.contentWindow.getSelection().isCollapsed && toolbar.hidden);
+  let g = d.querySelector('.highlight-layer g.hl--green');
+  check('描画：緑のマーカーをページに描く', !!g && g.querySelectorAll('polygon').length >= 1);
+  const gr = g.getBoundingClientRect();
+  check('位置：選んだ文字と同じ場所に描く（誤差2px以内）', near(gr.left, expectedRect.left, 2) && near(gr.top, expectedRect.top, 2) && near(gr.right, expectedRect.right, 2) && near(gr.bottom, expectedRect.bottom, 2), `${gr.left.toFixed(1)},${gr.top.toFixed(1)},${gr.right.toFixed(1)},${gr.bottom.toFixed(1)} vs ${expectedRect.left.toFixed(1)},${expectedRect.top.toFixed(1)},${expectedRect.right.toFixed(1)},${expectedRect.bottom.toFixed(1)}`);
+
+  let stored = await readHighlights();
+  const h1 = stored[0];
+  check('保存内容：選んだ文字をそのまま保存', stored.length === 1 && h1.quoteText === needle1, h1?.quoteText);
+  check('保存内容：ページ・色・出どころ', h1.pageIndex === 1 && h1.sourcePageNumber === 1 && h1.color === 'green' && h1.textSource === 'pdf-text');
+  check('保存内容：座標は 0〜1 の4点の四角形', h1.quads.length >= 1 && h1.quads.every((q) => q.length === 4 && q.every(([x, y]) => x >= 0 && x <= 1 && y >= 0 && y <= 1)));
+  check('保存内容：前後の文字列を保存', typeof h1.prefix === 'string' && h1.suffix.length > 0 && !h1.prefix.includes(needle1));
+  check('選択中：メモ欄が使える', !d.getElementById('memo-input').disabled && d.getElementById('memo-target').textContent.includes('1ページ目'));
+
+  // ---- 拡大しても同じ位置 ----
+  d.getElementById('zoom-in').click();
+  await waitFor(() => d.getElementById('zoom-indicator').textContent === '125%' && textSpans(d).length > 10 && d.querySelector('.highlight-layer g'));
+  await wait(300);
+  const zr = selectSpanRange(pc, 0, 2).getClientRects();
+  const zu = unionRect(zr);
+  g = d.querySelector('.highlight-layer g.hl--green');
+  const zg = g.getBoundingClientRect();
+  check('拡大125%：マーカーが文字の位置に一致（誤差2px以内）', near(zg.left, zu.left, 2) && near(zg.top, zu.top, 2) && near(zg.right, zu.right, 2) && near(zg.bottom, zu.bottom, 2), `${zg.left.toFixed(1)},${zg.top.toFixed(1)} vs ${zu.left.toFixed(1)},${zu.top.toFixed(1)}`);
+  pc.contentWindow.getSelection().removeAllRanges();
+  await wait(200);
+  d.getElementById('zoom-out').click();
+  await waitFor(() => d.getElementById('zoom-indicator').textContent === '100%');
+  await wait(400);
+
+  // ---- メモの自動保存 ----
+  const memo = d.getElementById('memo-input');
+  memo.value = '重要：HbA1c 8.0%以上が危険因子';
+  memo.dispatchEvent(new pc.contentWindow.Event('input', { bubbles: true }));
+  check('メモ：入力中の表示', d.getElementById('memo-status').textContent.includes('入力中'));
+  await waitFor(() => d.getElementById('memo-status').textContent.includes('保存しました'), 4000);
+  stored = await readHighlights();
+  check('メモ：自動保存され、保存後に「保存しました」', d.getElementById('memo-status').textContent.includes('保存しました') && stored[0].memo === '重要：HbA1c 8.0%以上が危険因子');
+  check('メモ：一覧に「メモあり」', d.querySelector('#marker-list .marker-item').textContent.includes('メモあり'));
+
+  // ---- 2つ目：2ページ目・パネルのボタン（ピンク） ----
+  d.getElementById('page-next').click();
+  await waitFor(() => d.getElementById('page-indicator').textContent === '2 / 2 ページ' && textSpans(d).length > 5);
+  await wait(300);
+  check('2ページ目：1ページ目のマーカーは描かない', !d.querySelector('.highlight-layer g'));
+  d.querySelector('#marker-colors button[data-color="pink"]').click();
+  check('色の選択：ピンクが選択中（✓付き）', d.querySelector('#marker-colors button[data-color="pink"]').getAttribute('aria-pressed') === 'true' && d.getElementById('add-marker-button').textContent.includes('ピンク'));
+  const index2 = textSpans(d).findIndex((s) => s.textContent.trim().length >= 6);
+  selectSpanRange(pc, index2, index2);
+  const needle2 = pc.contentWindow.getSelection().toString();
+  out.push('  （2つ目の対象：' + needle2 + '）');
+  await waitFor(() => !d.getElementById('add-marker-button').disabled);
+  d.getElementById('add-marker-button').click();
+  await waitFor(() => d.querySelectorAll('#marker-list .marker-item').length === 2);
+  check('パネルのボタンで保存（ピンク）', !!d.querySelector('.highlight-layer g.hl--pink'));
+  const items = () => [...d.querySelectorAll('#marker-list .marker-item')];
+  check('一覧：ページ順に並ぶ', items()[0].textContent.includes('1ページ目') && items()[1].textContent.includes('2ページ目'));
+
+  // ---- 選択の切り替え時に、入力中のメモを先に保存 ----
+  memo.value = '2ページ目のメモ（すぐ切り替え）';
+  memo.dispatchEvent(new pc.contentWindow.Event('input', { bubbles: true }));
+  items()[0].querySelector('.marker-item__main').click(); // 自動保存を待たずに1つ目を選ぶ
+  await waitFor(() => d.getElementById('page-indicator').textContent === '1 / 2 ページ' && d.querySelector('.highlight-layer g.is-selected'));
+  await wait(300);
+  stored = await readHighlights();
+  const h2 = stored.find((h) => h.quoteText === needle2);
+  check('切り替え前に入力中のメモを保存', h2?.memo === '2ページ目のメモ（すぐ切り替え）', h2?.memo);
+  check('一覧から選ぶと、そのページへ移動して選択表示', d.querySelector('.highlight-layer g.hl--green.is-selected') && memo.value === '重要：HbA1c 8.0%以上が危険因子');
+  await wait(800); // スムーズスクロールが終わるのを待つ
+  const displayRect = d.getElementById('document-display').getBoundingClientRect();
+  const selectedRect = d.querySelector('.highlight-layer g.is-selected').getBoundingClientRect();
+  check('一覧から選ぶと、マーカーが見える位置までスクロール', selectedRect.top >= displayRect.top && selectedRect.bottom <= displayRect.bottom, `${selectedRect.top.toFixed(0)} in ${displayRect.top.toFixed(0)}-${displayRect.bottom.toFixed(0)}`);
+
+  // ---- ページ上のマーカーをクリックして選ぶ ----
+  items()[1].querySelector('.marker-item__main').click();
+  await waitFor(() => d.getElementById('page-indicator').textContent === '2 / 2 ページ');
+  await wait(400);
+  d.getElementById('page-prev').click();
+  await waitFor(() => d.getElementById('page-indicator').textContent === '1 / 2 ページ' && d.querySelector('.highlight-layer g.hl--green'));
+  await wait(300);
+  const target = d.querySelector('.highlight-layer g.hl--green').getBoundingClientRect();
+  const clickTarget = d.elementFromPoint(target.left + target.width / 2, target.top + target.height / 2);
+  clickTarget.dispatchEvent(new pc.contentWindow.MouseEvent('click', { bubbles: true, clientX: target.left + target.width / 2, clientY: target.top + target.height / 2 }));
+  await wait(300);
+  check('ページ上のマーカーをクリックすると選択', d.querySelector('.highlight-layer g.hl--green.is-selected') && memo.value.startsWith('重要'));
+
+  // ---- 再読み込み後も残る ----
+  const beforeQuads = JSON.stringify((await readHighlights()).map((h) => h.quads));
+  pc.contentWindow.location.reload();
+  await new Promise((r) => { pc.onload = r; });
+  hook(pc);
+  d = pc.contentDocument;
+  await wait(600);
+  await openPaper(pc, '網膜症マーカーテスト');
+  await waitFor(() => d.querySelectorAll('#marker-list .marker-item').length === 2 && d.querySelector('.highlight-layer g'));
+  check('再読み込み後：マーカー2件とメモが残る', d.querySelectorAll('#marker-list .marker-item').length === 2 && d.querySelector('#marker-list').textContent.includes('メモあり'));
+  const zr2 = unionRect(selectSpanRange(pc, 0, 2).getClientRects());
+  const g2 = d.querySelector('.highlight-layer g.hl--green').getBoundingClientRect();
+  check('再読み込み後：同じ位置に描く', near(g2.left, zr2.left, 2) && near(g2.top, zr2.top, 2));
+  pc.contentWindow.getSelection().removeAllRanges();
+  check('再読み込み後：座標データは変わらない', JSON.stringify((await readHighlights()).map((h) => h.quads)) === beforeQuads);
+
+  // ---- 画面幅を変えても一致 ----
+  pc.style.width = '760px';
+  await waitFor(() => surfaceOf(d) && surfaceOf(d).offsetWidth < 700 && textSpans(d).length > 10 && d.querySelector('.highlight-layer g'), 4000);
+  await wait(500);
+  const zr3 = unionRect(selectSpanRange(pc, 0, 2).getClientRects());
+  const g3 = d.querySelector('.highlight-layer g.hl--green').getBoundingClientRect();
+  check('画面幅を変えても文字の位置に一致', near(g3.left, zr3.left, 2) && near(g3.top, zr3.top, 2) && near(g3.right, zr3.right, 2), `${g3.left.toFixed(1)} vs ${zr3.left.toFixed(1)}`);
+  pc.contentWindow.getSelection().removeAllRanges();
+  pc.style.width = '1280px';
+  await wait(600);
+
+  // ---- 削除 ----
+  const deleteButton = [...d.querySelectorAll('#marker-list .marker-item')][1].querySelector('.marker-item__delete');
+  deleteButton.click();
+  await wait(150);
+  const dialog = d.getElementById('confirm-dialog');
+  check('削除：確認ダイアログ（メモも削除されることを表示）', dialog.open && d.getElementById('confirm-message').textContent.includes('メモ'));
+  dialog.querySelector('button[value="cancel"]').click();
+  await wait(150);
+  check('削除：キャンセルで残る', d.querySelectorAll('#marker-list .marker-item').length === 2);
+  [...d.querySelectorAll('#marker-list .marker-item')][1].querySelector('.marker-item__delete').click();
+  await wait(150);
+  d.getElementById('confirm-ok').click();
+  await waitFor(() => d.querySelectorAll('#marker-list .marker-item').length === 1);
+  stored = await readHighlights();
+  check('削除：一覧から外れ、データは論理削除', d.querySelectorAll('#marker-list .marker-item').length === 1 && stored.length === 2 && stored.filter((h) => h.deletedAt).length === 1);
+
+  // ---- スキャンPDF ----
+  await openPaper(pc, 'スキャンテスト');
+  await wait(300);
+  check('スキャンPDF：文字レイヤーなし・理由を表示', !d.querySelector('.textLayer') && !d.getElementById('marker-page-note').hidden && d.getElementById('add-marker-button').disabled);
+  check('スキャンPDF：別の論文のマーカーは表示しない', d.getElementById('marker-list').textContent.includes('まだマーカーがありません'));
+
+  // ---- スマートフォン ----
+  const sp = await openFrame('/#/library', 375);
+  const sd = sp.contentDocument;
+  await waitFor(() => sd.querySelectorAll('#paper-list li').length === 2, 5000);
+  await openPaper(sp, '網膜症マーカーテスト');
+  await waitFor(() => textSpans(sd).length > 10);
+  selectSpanRange(sp, 0, 0);
+  await waitFor(() => !sd.getElementById('selection-toolbar').hidden);
+  const stb = sd.getElementById('selection-toolbar').getBoundingClientRect();
+  check('スマホ：色のメニューが画面内に収まる', !sd.getElementById('selection-toolbar').hidden && stb.left >= 0 && stb.right <= 375, `${stb.left}-${stb.right}`);
+  check('スマホ：横スクロールなし', sd.documentElement.scrollWidth <= sd.documentElement.clientWidth);
+
+  check('JavaScript エラーなし', errors.length === 0, errors.join(' | '));
+} catch (e) {
+  out.push('EXCEPTION ' + e.message + '\n' + e.stack);
+}
+document.getElementById('results').textContent = out.join('\n') + '\nDONE';
+</script>
+</body></html>

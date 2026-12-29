@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><title>browser check: metadata</title>
+<style>body{margin:0;font:13px sans-serif}#frames{display:flex;gap:12px;background:#999;padding:8px}iframe{border:0;background:#fff;height:1000px}pre{white-space:pre-wrap;margin:8px}</style>
+</head><body>
+<pre id="results">running...</pre>
+<div id="frames"></div>
+<script type="module">
+// 【重要】この確認は保存データを消してから始まる。普段使う 5173 番で開いたときは、何もせずに止める
+if (location.port !== '5199') {
+  document.getElementById('results').textContent = '保存データを守るため停止しました。npm run test:browser で実行してください。';
+  throw new Error('test only');
+}
+const out = [];
+const show = () => { document.getElementById('results').textContent = out.join('\n') + '\n(in progress)'; };
+const check = (name, cond, detail = '') => { out.push((cond ? 'OK  ' : 'NG  ') + name + (cond || !detail ? '' : `  [${detail}]`)); show(); };
+const info = (text) => { out.push('    ' + text); show(); };
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const errors = [];
+async function waitFor(fn, timeout = 30000) {
+  const start = Date.now();
+  while (Date.now() - start < timeout) { try { if (fn()) return true; } catch {} await wait(150); }
+  return false;
+}
+const pc = document.createElement('iframe');
+pc.style.width = '1280px';
+document.getElementById('frames').append(pc);
+let d, w;
+async function load(hash) {
+  await new Promise((r) => { pc.onload = r; pc.src = '/' + hash; });
+  d = pc.contentDocument; w = pc.contentWindow;
+  w.addEventListener('error', (e) => errors.push('error: ' + e.message));
+  w.addEventListener('unhandledrejection', (e) => errors.push('rejection: ' + (e.reason?.message ?? e.reason)));
+  await wait(600);
+}
+async function importFile(path, type, title) {
+  w.location.hash = '#/upload';
+  await wait(200);
+  const dt = new w.DataTransfer();
+  dt.items.add(new w.File([await (await fetch(path)).blob()], path.split('/').pop(), { type }));
+  const input = d.getElementById('file-input');
+  input.files = dt.files;
+  input.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await waitFor(() => !d.getElementById('import-panel').hidden);
+  d.getElementById('import-title').value = title;
+  d.getElementById('import-save').click();
+  await waitFor(() => d.getElementById('upload-status').classList.contains('status-message--success'));
+  // 書誌情報の自動取得の結果を待つ
+  await waitFor(() => { const t = d.querySelector('#upload-status .status-message__sub')?.textContent ?? ''; return t && !t.includes('探しています') && !t.includes('問い合わせ') && !t.includes('読み取っています') && !t.includes('検索しています'); }, 45000);
+  return d.querySelector('#upload-status .status-message__sub')?.textContent ?? '';
+}
+async function openPaper(text) {
+  w.location.hash = '#/library';
+  await wait(300);
+  const link = [...d.querySelectorAll('#paper-list a')].find((a) => a.textContent.includes(text));
+  if (!link) throw new Error('論文が一覧にない：' + text);
+  const oldSurface = d.querySelector('#document-display .page-surface'); // 前の論文の表示が残っている間は、開いたとみなさない
+  link.click();
+  await waitFor(() => { const s = d.querySelector('#document-display .page-surface'); return s && s !== oldSurface; });
+  await wait(500);
+}
+const bib = () => d.getElementById('bibliography').textContent;
+const citation = () => d.getElementById('citation-output').textContent;
+const lookupStatus = () => d.getElementById('bib-lookup-status').textContent;
+const libraryItem = (text) => [...d.querySelectorAll('#paper-list li')].find((li) => li.textContent.includes(text));
+async function setStyle(value) {
+  const el = d.getElementById('citation-style');
+  el.value = value;
+  el.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await wait(100);
+}
+
+try {
+  await Promise.race([new Promise((r) => { const q = indexedDB.deleteDatabase('research-marker-local'); q.onsuccess = q.onerror = q.onblocked = r; }), wait(3000)]);
+  localStorage.clear();
+  await load('#/upload');
+
+  // ---- 1. 日本語論文（DOIあり）：JaLC＋PubMed で自動入力 ----
+  let note = await importFile('/tests/private/metadata/ja-doi.pdf', 'application/pdf', '');
+  info('取り込み後の表示：' + note);
+  check('日本語・DOIあり：取り込み直後に自動入力', note.includes('自動入力しました') && note.includes('JaLC'));
+  await openPaper('糖尿病性眼疾患 糖尿病性網膜症');
+  check('タイトル（未入力だったので自動入力）', d.getElementById('viewer-heading').textContent === '糖尿病性眼疾患 糖尿病性網膜症');
+  check('著者・雑誌名・略誌名・発行年・巻号・ページ・DOI', ['清水由規', '日本医科大学雑誌', '日医大医会誌', '1984', '51巻', '6号', '758-761', '10.1272/jnms1923.51.758'].every((t) => bib().includes(t)), bib());
+  check('取得元（JaLC）を表示', [...d.querySelectorAll('#bibliography .source-tag')].some((t) => t.textContent === 'JaLC'));
+  check('参考文献（国内形式）', citation() === '清水由規. 糖尿病性眼疾患 糖尿病性網膜症. 日医大医会誌. 1984;51(6):758-761.', citation());
+  await setStyle('nlm');
+  check('参考文献（NLM形式・PubMed の英語表記）', citation() === 'Shimizu Y. [Ocular diseases in diabetes. Diabetic retinopathy]. Nihon Ika Daigaku Zasshi. 1984;51(6):758-761. Japanese.', citation());
+  await setStyle('auto');
+  check('開き直しても再取得しない（取得済み）', !lookupStatus().includes('問い合わせ'));
+
+  // 手で修正できる
+  d.getElementById('bib-edit').click();
+  d.getElementById('bib-journal-abbr').value = '日医大誌';
+  d.getElementById('bib-save').click();
+  await waitFor(() => d.getElementById('bib-form').hidden);
+  const abbrRow = [...d.querySelectorAll('#bibliography div')].find((r) => r.querySelector('dt').textContent === '略誌名');
+  check('自動入力のあとで手修正できる（取得元が「手入力」に変わる）', abbrRow.textContent.includes('日医大誌') && abbrRow.querySelector('.source-tag')?.textContent === '手入力');
+
+  // ---- 2. 英語論文（DOIあり）：Crossref＋PubMed、入力済みのタイトルは上書きしない ----
+  note = await importFile('/tests/private/metadata/en-doi.pdf', 'application/pdf', 'My English paper');
+  info('取り込み後の表示：' + note);
+  check('英語・DOIあり：自動入力（Crossref・PubMed）', note.includes('自動入力しました') && note.includes('Crossref') && note.includes('PubMed'));
+  await openPaper('My English paper');
+  check('入力済みのタイトルは自動で上書きしない', d.getElementById('viewer-heading').textContent === 'My English paper');
+  check('著者（NLM形式）・略誌名・ページ・DOI（参考文献欄の DOI ではない）', ['Halpern SD、Ubel PA、Caplan AL', 'N Engl J Med', '2002', '284-287', '10.1056/NEJMsb020632'].every((t) => bib().includes(t)) && !bib().includes('10.1000/other'), bib());
+  // ボタンで取得し直すと、違うタイトルを「今の値」と並べて表示（チェックは外れている）
+  d.getElementById('bib-auto').click();
+  await waitFor(() => !d.getElementById('bib-proposal').hidden);
+  const titleRow = [...d.querySelectorAll('#bib-proposal li')].find((li) => li.textContent.includes('タイトル') && !li.textContent.includes('英語'));
+  check('取得し直し：違うタイトルは今の値と並べ、チェックは外す', titleRow && titleRow.textContent.includes('今の値：My English paper') && !titleRow.querySelector('input').checked);
+  check('取得し直し：PDF のタイトルと一致を表示', d.querySelector('#bib-proposal .bib-proposal__check').textContent.includes('一致しました'));
+  titleRow.querySelector('input').checked = true;
+  [...d.querySelectorAll('#bib-proposal button')].find((b) => b.textContent === '選んだ項目を反映').click();
+  await waitFor(() => d.getElementById('bib-proposal').hidden);
+  check('選んだ項目だけ反映（タイトルを置き換え）', d.getElementById('viewer-heading').textContent === 'Solid-organ transplantation in HIV-infected patients');
+  check('英語論文の参考文献（NLM形式・自動）', citation() === 'Halpern SD, Ubel PA, Caplan AL. Solid-organ transplantation in HIV-infected patients. N Engl J Med. 2002;347(4):284-287.', citation());
+
+  // ---- 3. DOI とタイトルが合わない PDF：自動では反映しない ----
+  note = await importFile('/tests/private/metadata/mismatch.pdf', 'application/pdf', '');
+  info('取り込み後の表示：' + note);
+  check('タイトル不一致：自動では反映せず「要確認」', note.includes('候補が見つかりました'));
+  w.location.hash = '#/library';
+  await wait(300);
+  check('ライブラリに「書誌情報：要確認」', libraryItem('mismatch.pdf')?.textContent.includes('書誌情報：要確認'));
+  await openPaper('mismatch.pdf');
+  await waitFor(() => !d.getElementById('bib-proposal').hidden);
+  check('開くと注意つきで取得結果を表示', d.querySelector('#bib-proposal .bib-proposal__check').textContent.includes('一致を確認できませんでした') && bib().includes('未入力'));
+  [...d.querySelectorAll('#bib-proposal button')].find((b) => b.textContent === '反映しない').click();
+  check('反映しない：何も変わらない', d.getElementById('bib-proposal').hidden && !bib().includes('清水由規'));
+
+  // ---- 4. DOI のない日本語論文：J-STAGE の候補から選ぶ ----
+  note = await importFile('/tests/private/metadata/ja-nodoi.pdf', 'application/pdf', '');
+  info('取り込み後の表示：' + note);
+  await openPaper('ja-nodoi.pdf');
+  await waitFor(() => !d.getElementById('bib-proposal').hidden);
+  const candidates = [...d.querySelectorAll('.bib-candidates li')];
+  info('候補：' + candidates.map((c) => c.querySelector('.bib-candidates__title').textContent).join(' / '));
+  check('DOIなし：J-STAGE の候補を表示（クレジット付き）', candidates.length > 0 && d.querySelector('.bib-candidates__credit')?.textContent.includes('Powered by J-STAGE'));
+  const target = candidates.find((c) => c.textContent.includes('10.1272/jnms1923.51.758'));
+  check('候補に該当論文（DOI 10.1272/jnms1923.51.758）がある', !!target);
+  if (target) {
+    target.querySelector('button').click();
+    await waitFor(() => d.querySelector('#bib-proposal .bib-proposal__list'));
+    check('候補を選ぶと JaLC から取得して表示', d.querySelector('#bib-proposal .bib-proposal__title').textContent.includes('JaLC'));
+    [...d.querySelectorAll('#bib-proposal button')].find((b) => b.textContent === '選んだ項目を反映').click();
+    await waitFor(() => d.getElementById('bib-proposal').hidden);
+    check('反映後：書誌情報が入る', bib().includes('清水由規') && bib().includes('日医大医会誌'));
+    w.location.hash = '#/library';
+    await wait(300);
+    check('反映後：「要確認」が消える', !libraryItem('糖尿病性眼疾患')?.textContent.includes('要確認') || [...d.querySelectorAll('#paper-list li')].filter((li) => li.textContent.includes('要確認')).length === 1);
+  }
+
+  // ---- 5. 画像の論文：DOI を入力して探す ----
+  note = await importFile('/tests/private/phase2/page1.png', 'image/png', '画像の論文テスト');
+  info('取り込み後の表示：' + note);
+  check('画像：OCRが必要な旨を表示', note.includes('OCR'));
+  await openPaper('画像の論文テスト');
+  check('画像：「PDFから取得」ボタンは出さず、DOI入力を案内', d.getElementById('bib-auto').hidden && lookupStatus().includes('DOI'));
+  d.getElementById('bib-lookup-query').value = 'https://doi.org/10.1056/NEJMsb020632';
+  d.getElementById('bib-lookup-submit').click();
+  await waitFor(() => !d.getElementById('bib-proposal').hidden);
+  check('DOI入力：取得結果を表示（確認を求める）', d.querySelector('#bib-proposal .bib-proposal__check').textContent.includes('確認してから反映'));
+  d.getElementById('bib-lookup-query').value = '存在しないはずのタイトルxyzxyz qqq';
+  d.getElementById('bib-lookup-submit').click();
+  await waitFor(() => lookupStatus().includes('見つかりませんでした') || !d.getElementById('bib-proposal').hidden, 30000);
+  info('見つからない検索：' + (lookupStatus() || '候補 ' + d.querySelectorAll('.bib-candidates li').length + '件'));
+  d.getElementById('bib-lookup-query').value = '10.9999/does-not-exist.000';
+  d.getElementById('bib-lookup-submit').click();
+  await waitFor(() => lookupStatus().includes('見つかりませんでした'), 30000);
+  check('存在しない DOI は「見つかりませんでした」', lookupStatus().includes('見つかりませんでした'));
+
+  check('JavaScript エラーなし', errors.length === 0, errors.join(' | '));
+} catch (e) {
+  out.push('EXCEPTION ' + e.message + '\n' + e.stack);
+}
+document.getElementById('results').textContent = out.join('\n') + '\nDONE';
+</script>
+</body></html>

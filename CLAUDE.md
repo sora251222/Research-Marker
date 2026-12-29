@@ -118,32 +118,35 @@ v4（2026-11-12 確定）：実用版・月額0円・日本語論文優先・OCR
 - 版は固定し、更新はテストに合格してから行う
 - 導入前に、公式サイトで最新版・保守状況・ライセンスを確認する
 
-### フォルダ構成（必要になった時点で作る）
+### フォルダ構成
 ```
 Research-marker/
-├ index.html
+├ index.html      画面の構造
+├ style.css       見た目
+├ script.js       動きの入り口
 ├ src/
-│  ├ main.js
-│  ├ auth/        ログイン
-│  ├ import/      取り込み（形式の確認、EXIF、並べ替え）
-│  ├ viewer/      共通の表示部品（PDFの描画、画像の描画、回転、拡大率）
-│  ├ ocr/         判定、前処理、ワーカー、座標変換、テキストレイヤー、修正
-│  ├ highlights/  マーカー・メモ
+│  ├ ui/          画面部品（閲覧画面を含む）
+│  ├ import/      取り込み（形式の確認、並べ替え）
+│  ├ pdf/         PDF.js の準備・描画・テキストレイヤー
+│  ├ highlights/  マーカーの位置計算・色
 │  ├ metadata/    DOI抽出・各情報源の照合
 │  ├ citation/    バンクーバー方式（国内形式・NLM形式）
-│  ├ evernote/    整形（共通）・コピー方式
-│  ├ export/      Excel・CSV
-│  ├ storage/     Supabase接続・未送信データの控えと再送・キャッシュ
-│  └ ui/          画面部品
-├ styles/
-├ api/            Vercel のサーバー処理
-├ supabase/migrations/  データベース構造とRLSのSQL
-├ scripts/        backup/・restore/・journals/・ocr/
-├ .github/workflows/
-├ tests/          unit/・e2e/・fixtures/（実在の論文は Git に含めない）
-├ docs/           runbook.md・restore-drills.md・ocr-evaluation.md
+│  ├ storage/     データの保存（現在は IndexedDB）
+│  └ utils/       複数の機能で使う小さな処理
+├ tests/          unit/（関数）・browser/（ブラウザ）・private/（素材。Git に含めない）
+├ scripts/        補助スクリプト
+├ docs/           設計資料
+├ .github/workflows/  自動公開
+├ README.md       使い方・改修の手順
 └ CLAUDE.md
 ```
+
+必要になった時点で作るもの：`src/auth/`（ログイン）、`src/ocr/`、`src/evernote/`、`src/export/`（Excel・CSV）、`api/`（Vercel のサーバー処理）、`supabase/migrations/`、`docs/` の runbook.md・restore-drills.md・ocr-evaluation.md
+
+### 整理のルール
+- 最上位にファイルを増やさない。一時的な確認用ファイルは `tests/private/` に置く
+- 変更したら `npm run check` がすべて合格することを確かめる
+- `tests/browser/` の確認は保存データを消すため、必ず `npm run test:browser` から実行する（専用の番号と一時プロフィールで動く）
 
 ### コーディングルール
 - 意味のわかる名前を使う

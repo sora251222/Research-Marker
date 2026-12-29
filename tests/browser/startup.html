@@ -1,0 +1,20 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>browser check: startup</title></head><body>
+<pre id="results"></pre><iframe id="f" src="/" style="width:1000px;height:600px"></iframe>
+<script type="module">
+// 【重要】この確認は保存データを消してから始まる。普段使う 5173 番で開いたときは、何もせずに止める
+if (location.port !== '5199') {
+  document.getElementById('results').textContent = '保存データを守るため停止しました。npm run test:browser で実行してください。';
+  throw new Error('test only');
+}
+const f = document.getElementById('f');
+await new Promise((r) => (f.onload = r));
+await new Promise((r) => setTimeout(r, 1500));
+const d = f.contentDocument;
+const css = f.contentWindow.getComputedStyle(d.querySelector('.sidebar')).backgroundColor;
+document.getElementById('results').textContent = [
+  (d.getElementById('boot-message') ? 'NG  起動の案内が残っている' : 'OK  起動の案内は消えている'),
+  (css === 'rgb(245, 245, 244)' ? 'OK  CSSが効いている（サイドバーの背景色）' : 'NG  CSSが効いていない：' + css),
+  (d.querySelectorAll('#paper-list').length === 1 && d.body.dataset.view === 'library' ? 'OK  JavaScriptが動いている（ライブラリ画面）' : 'NG  JavaScriptが動いていない'),
+  'DONE',
+].join('\n');
+</script></body></html>
