@@ -2,13 +2,14 @@
 //   1. PDF の文書情報と1〜2ページ目の文字から DOI を探す
 //   2. DOI があれば JaLC／Crossref（＋PubMed）から取得し、PDF のタイトルと一致するか確かめる
 //   3. DOI がなければ、1ページ目の大きな文字（タイトルの候補）で J-STAGE／Crossref を検索し、候補を返す
-// 自動で反映してよいのは「DOI から取得し、タイトルが PDF と一致した」場合だけ（docs/spec.md 第9章）。
+//      英語のタイトルが J-STAGE の1件とだけ完全に一致し、著者名も PDF にあれば、その DOI で取得する
+// 自動で反映してよいのは、タイトルが PDF と一致した場合だけ（docs/spec.md 第9章）。
 
 import { getPaperBundle, getFileBlob, updatePaperBibliography, recordLookupResult } from '../storage/paperRepository.js';
 import { loadPdfDocument, destroyPdfDocument } from '../pdf/pdfjs.js';
 import { extractDoiCandidates, extractTitleCandidate, titleAppearsInText, normalizeDoi, isValidDoi } from './extract.js';
 import { lookupByDoi, searchJstage, searchCrossref, hasValue } from './lookup.js';
-import { japaneseRatio } from '../utils/japanese.js';
+import { japaneseRatio, compactForMatch } from '../utils/japanese.js';
 
 const PAGES_TO_READ = 2;
 
@@ -102,11 +103,48 @@ export async function findBibliographyFromPdf(paperId, onProgress = () => {}) {
     };
   }
   onProgress(`タイトル「${title.slice(0, 30)}${title.length > 30 ? '…' : ''}」で検索しています…`);
+  if (!pdf.isJapanese) {
+    const proposal = await findByExactEnglishTitle(title, pdf.text);
+    if (proposal) return { kind: 'proposal', proposal };
+  }
   const candidates = await searchByTitle(title, pdf.isJapanese);
   if (candidates.length === 0) {
     return { kind: 'none', message: `「${title.slice(0, 40)}」に当てはまる論文が見つかりませんでした。DOI かタイトルを入力して検索してください。` };
   }
   return { kind: 'candidates', candidates, searchedTitle: title };
+}
+
+/**
+ * 英語のタイトルで J-STAGE を探し、同じ論文だと確かめられたときだけ書誌情報を返す。
+ * 日本語が図形として入っている PDF（英語の文字だけ読める）でも、正式な日本語タイトルを取得するため。
+ * J-STAGE の結果は DOI を知るためだけに使い、保存する値は JaLC から取り直す。
+ */
+async function findByExactEnglishTitle(title, pdfText) {
+  try {
+    const match = pickExactMatch(title, await searchJstage(title));
+    const result = match && (await lookupByDoi(match.doi, { japaneseFirst: true }));
+    if (!result || !authorAppearsInText(result.fields, pdfText)) return null;
+    return { ...result, doi: match.doi, verified: true, origin: 'pdf-title' };
+  } catch {
+    return null; // J-STAGE が使えなくても、Crossref での検索は続ける
+  }
+}
+
+/** タイトル全体が一致する候補が、ちょうど1件あるときだけ返す（短いタイトルは偶然の一致がありうるので使わない） */
+export function pickExactMatch(title, candidates) {
+  const wanted = compactForMatch(title);
+  if (wanted.length < 20) return null;
+  const matches = candidates.filter((item) => [item.title, item.titleEn].some((value) => compactForMatch(value) === wanted));
+  return matches.length === 1 && matches[0].doi ? matches[0] : null;
+}
+
+/** 取得した著者のうち、少なくとも1人の姓が PDF の文字にあるか（同じ題名の別の論文を除くため） */
+export function authorAppearsInText(fields, text) {
+  const compactText = compactForMatch(text);
+  return [...(fields.authorsEn ?? []), ...(fields.authors ?? [])].some((name) => {
+    const surname = compactForMatch(String(name).replace(/\s+[A-Z]{1,3}$/, '')); // 末尾のイニシャルを除く
+    return surname.length >= 3 && compactText.includes(surname);
+  });
 }
 
 /** 入力された DOI またはタイトルで探す */
@@ -164,15 +202,21 @@ export const PROPOSAL_FIELDS = [
  *   ・今の値が空 → 反映する（チェックを入れておく）
  *   ・今の値と同じ → 表示しない
  *   ・今の値と違う → 表示するが、チェックは外しておく（手入力した値を勝手に上書きしない）
+ *   ・PDF から読み取っただけの英語のタイトルに、正式な日本語タイトルが見つかった → 反映する
  */
 export function compareWithCurrent(paper, fields) {
   return PROPOSAL_FIELDS.filter(([key]) => hasValue(fields[key]))
     .map(([key, label]) => {
       const current = paper[key];
       const same = JSON.stringify(normalizeValue(current)) === JSON.stringify(normalizeValue(fields[key]));
-      return { key, label, value: fields[key], current, same, selected: !hasValue(current) };
+      return { key, label, value: fields[key], current, same, selected: !hasValue(current) || (key === 'title' && isReplaceableTitle(paper, fields)) };
     })
     .filter((row) => !row.same);
+}
+
+/** 利用者が入力・修正したタイトル（取得元が PDF 以外）は対象にしない */
+function isReplaceableTitle(paper, fields) {
+  return paper.fieldSources?.title?.source === 'PDF' && japaneseRatio(paper.title) === 0 && japaneseRatio(fields.title) > 0;
 }
 
 /**
@@ -194,7 +238,7 @@ export async function applyRows(paper, rows, fieldSources) {
 
 /**
  * 取り込み直後などに、自動で書誌情報を探す。
- * 「DOI から取得し、タイトルが PDF と一致した」ときだけ、空いている項目に自動で反映する。
+ * タイトルが PDF と一致したときだけ、空いている項目に自動で反映する。
  * それ以外（候補が見つかった・一致を確認できない）は「要確認」として記録し、利用者に選んでもらう。
  * @returns {Promise<{status: string, paper: object, appliedCount?: number, sources?: string[], result?: object}>}
  */

@@ -2,6 +2,8 @@
 // メモリを節約するため、表示中の1ページだけを描画する。
 
 import { getPaperBundle, getFileBlob } from '../storage/paperRepository.js';
+import { createOcrQueue } from '../ocr/ocrQueue.js';
+import { createOcrTextLayer } from '../ocr/ocrTextLayer.js';
 import { loadPdfDocument, renderPdfPage, renderTextLayer, describePdfError, destroyPdfDocument } from '../pdf/pdfjs.js';
 
 // ほかの機能（マーカーなど）に「論文を開いた／ページを描いた／閉じた」を知らせるための受け口
@@ -37,6 +39,8 @@ export function updateCurrentPaper(paper) {
   if (!viewer.bundle || viewer.bundle.paper.id !== paper.id) return;
   viewer.bundle = { ...viewer.bundle, paper };
   setHeading(paper.title ?? paper.displayName, !paper.title);
+  viewer.ocr?.updatePaper(paper); // 日本語の論文だと分かると、OCR の対象になることがある
+  updateToolbar();
 }
 
 /** ページIDで指定したページを表示する（マーカー一覧から移動するときに使う） */
@@ -64,6 +68,7 @@ const viewer = {
   bundle: null, // { paper, files, pages }
   pdfDocument: null,
   pageIndex: 0,
+  ocr: null, // 文字を選べないページの読み取り（src/ocr/ocrQueue.js）
   zoomIndex: DEFAULT_ZOOM_INDEX,
   imageUrls: new Map(), // 元ファイルID → 画像の表示用URL
   renderHandle: null,
@@ -84,12 +89,14 @@ export function initViewer() {
     zoomOut: document.getElementById('zoom-out'),
     zoomIn: document.getElementById('zoom-in'),
     pageStatus: document.getElementById('ocr-status'),
+    ocrStart: document.getElementById('ocr-start'),
   };
 
   elements.prev.addEventListener('click', () => goToPage(viewer.pageIndex - 1));
   elements.next.addEventListener('click', () => goToPage(viewer.pageIndex + 1));
   elements.zoomOut.addEventListener('click', () => setZoom(viewer.zoomIndex - 1));
   elements.zoomIn.addEventListener('click', () => setZoom(viewer.zoomIndex + 1));
+  elements.ocrStart.addEventListener('click', () => viewer.ocr?.start());
 
   // 表示エリアにフォーカスがあるときのキーボード操作
   elements.display.addEventListener('keydown', (event) => {
@@ -167,11 +174,52 @@ export async function showPaperInViewer(paperId) {
     viewer.zoomIndex = DEFAULT_ZOOM_INDEX;
     emit('paperOpened', bundle);
     await renderCurrentPage();
+    if (token !== viewer.loadToken) return;
+    // 1ページ目を表示し終えてから、文字を選べないページの読み取りを裏側で始める
+    viewer.ocr = createOcrQueue({
+      bundle: viewer.bundle,
+      pdfDocument: viewer.pdfDocument,
+      getFileBlob,
+      getPageIndex: () => viewer.pageIndex,
+      autoStart: !isMobileDevice(),
+      onUpdate: () => token === viewer.loadToken && handleOcrUpdate(),
+    });
   } catch (error) {
     if (token !== viewer.loadToken) return;
     const message = error?.name?.endsWith('Exception') ? describePdfError(error) : `論文を表示できませんでした（${error?.message ?? '原因不明のエラー'}）。`;
     showDisplayMessage(message, true);
   }
+}
+
+/** 処理が重いので、スマートフォンでは利用者がボタンを押すまで OCR を始めない */
+function isMobileDevice() {
+  return navigator.userAgentData?.mobile ?? /Mobi|Android|iPhone|iPad/.test(navigator.userAgent);
+}
+
+/** 読み取りが進んだとき：表示中のページが終わっていれば、文字を選べるようにする */
+function handleOcrUpdate() {
+  updateToolbar();
+  const surface = elements.display.querySelector('.page-surface');
+  const page = viewer.bundle.pages[viewer.pageIndex];
+  if (!surface || surface.dataset.pageId !== page.id || surface.querySelector('.textLayer[data-source="ocr"]')) return;
+  if (!viewer.ocr?.getState(page).lines) return;
+  // 利用者が文字を選んでいる最中なら、選択が消えないよう、終わるまで待つ
+  const selection = window.getSelection();
+  if (selection && !selection.isCollapsed && surface.contains(selection.anchorNode)) {
+    const token = viewer.loadToken;
+    setTimeout(() => token === viewer.loadToken && handleOcrUpdate(), 1000);
+    return;
+  }
+  applyOcrTextLayer(surface, page);
+  emit('pageRendered', { page, pageIndex: viewer.pageIndex, surface });
+}
+
+/** OCR の結果があれば、読み取った文字を選べるようにする（PDF の文字の層とは入れ替える） */
+function applyOcrTextLayer(surface, page) {
+  const lines = viewer.ocr?.getState(page).lines;
+  if (!lines) return;
+  surface.querySelector('.textLayer')?.remove();
+  surface.append(createOcrTextLayer(lines, { width: parseFloat(surface.style.width), height: parseFloat(surface.style.height) }));
 }
 
 /** 閲覧中の論文を閉じ、メモリを解放する（別の画面に移るときに呼ぶ） */
@@ -180,6 +228,8 @@ export function closeViewer() {
   viewer.loadToken += 1;
   viewer.renderHandle?.cancel();
   viewer.renderHandle = null;
+  viewer.ocr?.stop();
+  viewer.ocr = null;
   destroyPdfDocument(viewer.pdfDocument);
   viewer.pdfDocument = null;
   viewer.imageUrls.forEach((url) => URL.revokeObjectURL(url));
@@ -285,6 +335,8 @@ async function renderCurrentPage() {
   }
   releaseCanvases();
   elements.display.replaceChildren(surface);
+  applyOcrTextLayer(surface, page);
+  updateToolbar();
   emit('pageRendered', { page, pageIndex: viewer.pageIndex, surface });
 }
 
@@ -308,13 +360,36 @@ function updateToolbar() {
   elements.zoomOut.disabled = !hasPaper || viewer.zoomIndex === 0;
   elements.zoomIn.disabled = !hasPaper || viewer.zoomIndex === ZOOM_STEPS.length - 1;
 
-  const statusText = {
-    'has-text': 'このページ：文字情報あり（文字を選んでマーカーを引けます）',
-    'no-text': 'このページ：文字情報なし（スキャンの可能性。OCR後にマーカーを引けます・OCRは開発予定）',
-    image: 'このページ：画像（OCR後にマーカーを引けます・OCRは開発予定）',
-  };
   const page = pages[viewer.pageIndex];
-  elements.pageStatus.textContent = page ? statusText[page.textStatus] : '';
+  const ocr = page ? viewer.ocr?.getState(page) : null;
+  elements.pageStatus.textContent = page ? describePageText(page, ocr) : '';
+  elements.ocrStart.hidden = ocr?.status !== 'paused' && ocr?.status !== 'failed';
+  elements.ocrStart.textContent = ocr?.status === 'failed' ? 'もう一度読み取る' : '文字を読み取る';
+}
+
+/** 表示中のページで文字を選べるかどうかの案内 */
+function describePageText(page, ocr) {
+  const base = {
+    'has-text': 'このページ：日本語の文字情報なし',
+    'no-text': 'このページ：文字情報なし',
+    image: 'このページ：画像',
+  }[page.textStatus];
+  switch (ocr?.status) {
+    case 'done':
+      return `${base}。OCRで読み取った文字を選んで、マーカーを引けます（読み間違いは「メモ」の下で直せます）`;
+    case 'running':
+      return `${base}。文字を読み取っています…（残り${ocr.remaining}ページ。終わるとマーカーを引けます）`;
+    case 'paused':
+      return `${base}。文字を読み取ると、マーカーを引けます（1ページに数十秒かかり、通信量は約60MBです）`;
+    case 'failed':
+      return `${base}。文字を読み取れませんでした（${ocr.message}）`;
+    case 'empty':
+      if (page.textStatus !== 'has-text') return `${base}。読み取れる文字は見つかりませんでした`;
+      break;
+    default:
+      if (page.textStatus !== 'has-text') return base;
+  }
+  return 'このページ：文字情報あり（文字を選んでマーカーを引けます）';
 }
 
 function setHeading(text, isUntitled) {

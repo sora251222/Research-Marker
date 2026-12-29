@@ -1249,6 +1249,16 @@ body[data-view="viewer"] main {
   flex-basis: 100%;
 }
 
+/* 見出し：横に「Evernoteに貼る」が入る幅がなければ、ボタンを次の行に送る */
+.viewer-header__text {
+  display: flex;
+  flex: 1 1 20rem;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  min-width: 0;
+}
+
 .back-link {
   display: inline-flex;
   align-items: center;
@@ -1974,16 +1984,82 @@ select.input {
 }
 
 /* Evernote：「貼り付けましたか？」の確認と、貼り付け先の入力 */
-.evernote-confirm {
-  padding: var(--space-3);
-  border: 1px solid var(--color-accent);
-  border-radius: var(--radius-sm);
+.count-badge {
+  min-width: 1.5rem;
+  margin-left: var(--space-2);
+  padding: 0 var(--space-1);
+  border-radius: 999px;
+  background-color: var(--color-accent);
+  color: #FFFFFF;
+  font-size: var(--font-size-small);
+  text-align: center;
+}
+
+.evernote-dialog {
+  width: min(44rem, calc(100vw - 2rem));
+}
+
+.evernote-dialog__header,
+.evernote-target {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.evernote-dialog__header {
+  justify-content: space-between;
+}
+
+/* 今の段階だけを、色と下線で目立たせる */
+.evernote-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  margin: 0 0 var(--space-4);
+  padding: 0;
+  list-style: none;
+  color: var(--color-text-muted);
   font-size: var(--font-size-meta);
 }
 
-.evernote-confirm > * + *,
+.evernote-steps [aria-current] {
+  border-bottom: 2px solid var(--color-accent);
+  color: var(--color-accent);
+  font-weight: var(--font-weight-medium);
+}
+
+.evernote-step > * + *,
 #evernote-link-form > * + * {
-  margin-top: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.evernote-step__title {
+  font-size: var(--font-size-paper-title);
+  font-weight: var(--font-weight-medium);
+}
+
+.evernote-range {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-5);
+}
+
+.evernote-preview {
+  display: block;
+  width: 100%;
+  height: min(22rem, 40vh);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background-color: #FFFFFF;
+}
+
+.evernote-dialog .memo-status:empty {
+  display: none;
+}
+
+.evernote-actions {
+  justify-content: flex-end;
 }
 
 /* 押せない主要ボタン：薄い緑ではなく灰色にして、押せないことをはっきり示す */

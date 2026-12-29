@@ -180,7 +180,7 @@ async function runAutoFillAfterSave(paper) {
     return;
   }
   if (paper.sourceKind !== 'pdf') {
-    say('画像の論文は、OCR（開発予定）ができるまで書誌情報を自動で読み取れません。論文を開くと、DOI やタイトルで探せます。');
+    say('画像の論文は、OCR の文字を使った書誌情報の自動取得にまだ対応していません。論文を開くと、DOI やタイトルで探せます。');
     return;
   }
 
@@ -245,7 +245,7 @@ function renderPanel() {
     const noTextCount = pages.filter((page) => page.textStatus === 'no-text').length;
     elements.summary.textContent =
       `PDF・${pages.length}ページ。文字情報のあるページ：${pages.length - noTextCount}、` +
-      `文字情報のないページ（スキャンの可能性・OCRは開発予定）：${noTextCount}`;
+      `文字情報のないページ（スキャンの可能性）：${noTextCount}`;
   } else {
     elements.summary.textContent =
       `画像 ${items.length}枚を、1件の論文として登録します。上から順に1ページ目、2ページ目…になります。`;

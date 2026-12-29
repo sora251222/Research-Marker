@@ -20,20 +20,26 @@ const citation = { text: '山田太郎, 鈴木花子. 糖尿病網膜症の経�
 const base = { paper, pages, highlights, citation, isAppend: false, now: '2026-12-29T12:00:00.000Z' };
 
 describe('buildEvernoteContent', () => {
-  it('初回は、書誌情報・参考文献・マーカー・ページ・メモをすべて含む', () => {
+  it('初回は、参考文献・DOI・マーカー・ページ・メモを含み、参考文献と同じ内容は繰り返さない', () => {
     const { text } = buildEvernoteContent(base);
-    expect(text.startsWith('[Research Marker] 2026/12/29')).toBe(true);
+    expect(text.split('\n').slice(0, 2)).toEqual(['糖尿病網膜症の経過', expect.stringMatching(/^\[Research Marker\] 2026\/12\/29/)]);
     expect(text).not.toContain('追記');
-    for (const part of ['著者：山田太郎, 鈴木花子', '発行年：2024', '誌名：サンプル医学雑誌', 'DOI：10.9999/sample', `参考文献：${citation.text}`]) {
+    expect(text).toContain(`参考文献：${citation.text}\nDOI：10.9999/sample`);
+    expect(text).not.toContain('著者：');
+    expect(text).toContain('1. ■黄・1ページ目\n「有意に改善した」\nメモ：重要');
+    expect(text).toContain('2. ■青・2ページ目・掲載ページ：101・OCRで読み取った文章\n「p<0.05」');
+  });
+
+  it('参考文献を作れないときは、分かっている書誌情報を並べる', () => {
+    const { text } = buildEvernoteContent({ ...base, citation: { text: '', missing: ['略誌名'], canCopy: false } });
+    for (const part of ['著者：山田太郎, 鈴木花子', '発行年：2024', '誌名：サンプル医学雑誌', '不足：略誌名', 'DOI：10.9999/sample']) {
       expect(text).toContain(part);
     }
-    expect(text).toContain('1. 黄・1ページ目・掲載ページ：未確認\n「有意に改善した」\nメモ：重要');
-    expect(text).toContain('2. 青・2ページ目・掲載ページ：101・OCRで読み取った文章\n「p<0.05」');
   });
 
   it('追記では、論文名とマーカーだけにする', () => {
     const { text } = buildEvernoteContent({ ...base, isAppend: true });
-    expect(text.split('\n')[0]).toContain('（追記）');
+    expect(text.split('\n')[1]).toContain('（追記）');
     expect(text).toContain('糖尿病網膜症の経過');
     expect(text).toContain('「有意に改善した」');
     expect(text).not.toContain('参考文献：');

@@ -306,8 +306,14 @@
         <section id="viewer-view" class="view" aria-labelledby="viewer-heading">
           <div class="viewer-header">
             <a href="#/library" class="back-link">← 論文ライブラリに戻る</a>
-            <h2 id="viewer-heading" class="viewer-title" tabindex="-1">論文が選択されていません</h2>
-            <span id="viewer-title-tag" class="tag tag--muted" hidden>タイトル未設定（ファイル名を表示）</span>
+            <div class="viewer-header__text">
+              <h2 id="viewer-heading" class="viewer-title" tabindex="-1">論文が選択されていません</h2>
+              <span id="viewer-title-tag" class="tag tag--muted" hidden>タイトル未設定（ファイル名を表示）</span>
+            </div>
+            <!-- 数字：まだ貼り付けていないマーカーの件数（動きは src/ui/evernotePanel.js） -->
+            <button type="button" id="evernote-button" class="button button--secondary" hidden>
+              Evernoteに貼る<span id="evernote-badge" class="count-badge" hidden></span>
+            </button>
           </div>
 
           <!-- 論文が見つからないときの案内 -->
@@ -339,8 +345,9 @@
                     <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
                   </button>
                 </div>
-                <!-- 表示中のページの文字情報の状態（OCRは開発予定） -->
+                <!-- 表示中のページの文字情報と、文字の読み取り（OCR）の状態 -->
                 <p id="ocr-status" class="ocr-status"></p>
+                <button type="button" id="ocr-start" class="button button--small" hidden>文字を読み取る</button>
               </div>
 
               <!-- PDF のページ（canvas）や画像を表示する場所。tabindex="0" でキーボード操作を受け付ける -->
@@ -520,6 +527,13 @@
                 <textarea id="memo-input" name="memo" rows="5" class="input textarea" disabled
                           placeholder="マーカーを選んでからメモを書いてください"></textarea>
                 <p id="memo-status" class="memo-status" role="status" aria-live="polite"></p>
+                <!-- OCR のマーカーを選んだときだけ出す。元の読み取り結果は消さない -->
+                <div id="quote-editor" class="form-field" hidden>
+                  <label for="quote-input" class="field-label">読み取った文章（誤りがあれば直せます）</label>
+                  <textarea id="quote-input" rows="4" class="input textarea" maxlength="5000"></textarea>
+                  <p class="note">数値や記号は、論文の表示と見比べてください。入力欄を離れると保存します。</p>
+                  <button type="button" id="quote-reset" class="button button--small" hidden>読み取ったままに戻す</button>
+                </div>
               </details>
 
               <!-- 参考文献 -->
@@ -565,39 +579,6 @@
                 </details>
               </details>
 
-              <!-- Evernote 用のコピー（動きは src/ui/evernotePanel.js） -->
-              <details class="panel-section" open>
-                <summary class="panel-title">Evernote</summary>
-                <p id="evernote-summary" class="note"></p>
-                <label class="checkbox-field">
-                  <input type="checkbox" id="evernote-include-all">
-                  転記済みのマーカーも含める
-                </label>
-                <button type="button" id="evernote-copy" class="button button--primary button--block" disabled>Evernote 用にコピー</button>
-                <p id="evernote-status" class="memo-status" role="status" aria-live="polite"></p>
-                <!-- 自動でコピーできないときだけ表示する -->
-                <textarea id="evernote-manual" class="input textarea" rows="6" readonly aria-label="Evernote に貼り付ける文章" hidden></textarea>
-                <!-- 貼り付けたかの確認（「はい」のときだけ、転記済みとして記録する） -->
-                <div id="evernote-confirm" class="evernote-confirm" role="group" aria-labelledby="evernote-question" hidden>
-                  <p id="evernote-question">Evernote のノートの末尾に貼り付けましたか？</p>
-                  <div class="button-row">
-                    <button type="button" id="evernote-yes" class="button button--secondary">はい、貼り付けた</button>
-                    <button type="button" id="evernote-no" class="button">いいえ</button>
-                  </div>
-                  <a id="evernote-open" rel="noopener noreferrer" hidden>ノートが開かないときは、ここを押す</a>
-                </div>
-                <details class="citation-settings">
-                  <summary>貼り付け先のノート</summary>
-                  <form id="evernote-link-form" novalidate>
-                    <label for="evernote-link" class="field-label">ノートのリンク（任意）</label>
-                    <input type="text" id="evernote-link" class="input" maxlength="500" autocomplete="off" placeholder="例：evernote:///view/…">
-                    <p class="note">Evernote でノートのリンクをコピーして貼り付けます。指定すると、コピーしたあとにそのノートを開きます。</p>
-                    <button type="submit" class="button button--small">保存</button>
-                    <p id="evernote-link-status" class="memo-status" role="status" aria-live="polite"></p>
-                  </form>
-                </details>
-              </details>
-
             </aside>
           </div>
         </section>
@@ -629,6 +610,65 @@
         <button type="submit" value="confirm" id="confirm-ok" class="button button--danger"></button>
       </div>
     </form>
+  </dialog>
+
+  <!-- 「Evernoteに貼る」画面（動きは src/ui/evernotePanel.js） -->
+  <dialog id="evernote-dialog" class="confirm-dialog evernote-dialog" aria-labelledby="evernote-title">
+    <div class="evernote-dialog__header">
+      <h2 id="evernote-title" class="confirm-dialog__title">Evernoteに貼る</h2>
+      <button type="button" id="evernote-close" class="button button--small">閉じる</button>
+    </div>
+    <!-- 今どの段階かを示す -->
+    <ol id="evernote-steps" class="evernote-steps">
+      <li data-step="copy">1. 内容の確認</li>
+      <li data-step="paste">2. 貼り付け</li>
+      <li data-step="done">3. 完了</li>
+    </ol>
+
+    <section id="evernote-step-copy" class="evernote-step">
+      <p class="evernote-target">貼り付け先のノート：<span id="evernote-target"></span>
+        <button type="button" id="evernote-link-edit" class="button button--small"></button>
+      </p>
+      <form id="evernote-link-form" novalidate hidden>
+        <label for="evernote-link" class="field-label">ノートのリンク</label>
+        <input type="text" id="evernote-link" class="input" maxlength="500" autocomplete="off" placeholder="例：evernote:///view/…">
+        <p class="note">Evernote で、貼り付けたいノートのリンクをコピーして、ここに貼り付けます。空欄で保存すると、設定を取り消します。</p>
+        <button type="submit" class="button button--small">保存</button>
+        <p id="evernote-link-status" class="memo-status" role="status" aria-live="polite"></p>
+      </form>
+      <div id="evernote-range" class="evernote-range" role="radiogroup" aria-label="貼り付ける範囲" hidden>
+        <label class="checkbox-field"><input type="radio" id="evernote-range-new" name="evernote-range" checked><span id="evernote-range-new-label"></span></label>
+        <label class="checkbox-field"><input type="radio" id="evernote-range-all" name="evernote-range"><span id="evernote-range-all-label"></span></label>
+      </div>
+      <p id="evernote-note" class="note" hidden></p>
+      <!-- sandbox：中の文章に何が書かれていても、プログラムとして動かさない指定 -->
+      <iframe id="evernote-preview" class="evernote-preview" title="貼り付ける内容" sandbox="" hidden></iframe>
+      <div class="button-row evernote-actions">
+        <button type="button" id="evernote-copy" class="button button--primary" disabled></button>
+      </div>
+    </section>
+
+    <section id="evernote-step-paste" class="evernote-step" hidden>
+      <p id="evernote-paste-title" class="evernote-step__title" role="status">✓ コピーしました</p>
+      <p id="evernote-paste-guide">Evernote のノートの末尾をクリックして、Ctrl + V で貼り付けてください。</p>
+      <textarea id="evernote-manual" class="input textarea" rows="6" readonly aria-label="Evernote に貼り付ける文章" hidden></textarea>
+      <p><a id="evernote-open" rel="noopener noreferrer" hidden>ノートが開かないときは、ここを押す</a></p>
+      <p class="note">貼り付けたら、この画面に戻って「貼り付けた」を押してください。次からは、新しいマーカーだけを貼り付けられます。</p>
+      <div class="button-row evernote-actions">
+        <button type="button" id="evernote-again" class="button">内容の確認に戻る</button>
+        <button type="button" id="evernote-yes" class="button button--primary">貼り付けた</button>
+      </div>
+    </section>
+
+    <section id="evernote-step-done" class="evernote-step" hidden>
+      <p class="evernote-step__title" role="status">✓ 貼り付け済みとして記録しました</p>
+      <p>次からは、新しく引いたマーカーだけが対象になります。</p>
+      <div class="button-row evernote-actions">
+        <button type="button" id="evernote-undo" class="button">取り消す</button>
+        <button type="button" id="evernote-finish" class="button button--primary">論文に戻る</button>
+      </div>
+    </section>
+    <p id="evernote-status" class="memo-status" role="status" aria-live="polite"></p>
   </dialog>
 
   <!-- 動き（JavaScript）は別ファイルに書く。type="module" は新しい書き方の JavaScript を使う指定 -->

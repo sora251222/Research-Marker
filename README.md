@@ -12,7 +12,7 @@ Node.js 24 以上が必要です。VSCode のターミナル（PowerShell）で�
 | コマンド | 内容 |
 |---|---|
 | `npm install` | 準備（最初の1回だけ） |
-| `npm run dev` | 開発用に起動する。http://localhost:5173/ を開く |
+| `npm run dev` | 開発用に起動する。http://localhost:5173/ を開く（初回だけ、OCR のデータ約31MBを自動でダウンロードする） |
 | `npm test` | 関数の自動テスト（すぐ終わる） |
 | `npm run check` | 自動テスト・公開用ファイルの作成・ブラウザでの確認をまとめて行う |
 | `npm run test:browser -- metadata` | 書誌情報の自動取得の確認。外部のAPIに問い合わせるので、その機能を変えたときだけ |
@@ -42,6 +42,7 @@ Claude Code に頼むときは、`/update 変えたいこと` で1〜3を、`/pu
 | ファイルの取り込み | `src/import/` |
 | PDFの表示・文字の取り出し | `src/pdf/` |
 | マーカーの位置・色 | `src/highlights/` |
+| 文字の読み取り（OCR） | `src/ocr/` |
 | 書誌情報の自動取得 | `src/metadata/` |
 | 参考文献の書式 | `src/citation/` |
 | Evernote 用の文章 | `src/evernote/` |

@@ -9,6 +9,7 @@ import { confirmAction } from './confirmDialog.js';
 import { openTranslation, closeTranslation } from './translatePanel.js';
 import { isEnglishText } from '../translate/translator.js';
 import { clientRectsToQuads, quadBounds, pointInQuad, compareHighlights } from '../highlights/geometry.js';
+import { displayQuote } from '../highlights/quote.js';
 import { DEFAULT_MARKER_COLOR, colorLabel, isValidColor } from '../highlights/colors.js';
 import {
   listHighlights,
@@ -19,6 +20,7 @@ import {
 } from '../storage/highlightRepository.js';
 import { describeStorageError } from '../storage/db.js';
 import { normalizeForSearch } from '../utils/search.js';
+import { joinWrappedLines } from '../utils/japanese.js';
 import { readPreference, writePreference } from '../utils/preferences.js';
 
 const MAX_QUOTE_LENGTH = 5000; // 1つのマーカーで選べる文字数の上限
@@ -67,6 +69,9 @@ export function initMarkerPanel() {
     memoTarget: document.getElementById('memo-target'),
     memoInput: document.getElementById('memo-input'),
     memoStatus: document.getElementById('memo-status'),
+    quoteEditor: document.getElementById('quote-editor'),
+    quoteInput: document.getElementById('quote-input'),
+    quoteReset: document.getElementById('quote-reset'),
   };
 
   const savedColor = readPreference('markerColor', DEFAULT_MARKER_COLOR);
@@ -119,6 +124,10 @@ export function initMarkerPanel() {
     if (deleteButton) deleteHighlight(deleteButton.dataset.deleteId);
   });
 
+  // OCR で読み取った文章の修正（入力欄を離れたときに保存する）
+  elements.quoteInput.addEventListener('change', () => saveQuote(elements.quoteInput.value));
+  elements.quoteReset.addEventListener('click', () => saveQuote(''));
+
   // メモの自動保存
   elements.memoInput.addEventListener('input', () => {
     state.memo.dirty = true;
@@ -166,12 +175,12 @@ function handlePageRendered({ page, surface }) {
   drawHighlightLayer(surface, page.id);
   updateAddButton();
 
-  // 文字情報がないページでは、マーカーを引けない理由を表示する
-  const canMark = page.textStatus === 'has-text';
+  // 選べる文字がまだないページでは、マーカーを引けない理由を表示する
+  const canMark = Boolean(surface.querySelector('.textLayer'));
   elements.pageNote.hidden = canMark;
   elements.pageNote.textContent = canMark
     ? ''
-    : 'このページには文字情報がないため、今はマーカーを引けません（OCR後に引けるようになります・OCRは開発予定）。';
+    : 'このページの文字は、まだ選べません。論文の上に、文字の読み取り（OCR）の状況が出ます。';
 
   if (state.scrollToIdAfterRender) {
     scrollToHighlight(state.scrollToIdAfterRender, surface);
@@ -300,7 +309,7 @@ async function createHighlightFromSelection(color, { pending = state.pendingSele
     pageId: current.page.id,
     pageIndex: current.page.orderIndex + 1, // 論文の何ページ目か（1から数える）
     sourcePageNumber: current.page.sourceIndex, // PDFの何ページ目か
-    textSource: 'pdf-text', // 将来 OCR の文字には 'ocr' を入れる
+    textSource: pending.textLayer.dataset.source === 'ocr' ? 'ocr' : 'pdf-text',
     color,
     quads,
     quoteText, // 選んだ文字（取り出したまま。改変しない）
@@ -499,10 +508,16 @@ function createListItem(highlight) {
     memoTag.textContent = 'メモあり';
     meta.append(memoTag);
   }
+  if (highlight.textSource === 'ocr') {
+    const ocrTag = document.createElement('span');
+    ocrTag.className = 'tag';
+    ocrTag.textContent = highlight.quoteCorrected ? 'OCR・修正済み' : 'OCR';
+    meta.append(ocrTag);
+  }
 
   const quote = document.createElement('span');
   quote.className = 'marker-item__quote';
-  quote.textContent = highlight.quoteText;
+  quote.textContent = displayQuote(highlight);
 
   selectButton.append(meta, quote);
 
@@ -511,7 +526,7 @@ function createListItem(highlight) {
   deleteButton.className = 'marker-item__delete button button--small';
   deleteButton.dataset.deleteId = highlight.id;
   deleteButton.textContent = '削除';
-  deleteButton.setAttribute('aria-label', `${highlight.pageIndex}ページ目のマーカー「${highlight.quoteText.slice(0, 20)}」を削除`);
+  deleteButton.setAttribute('aria-label', `${highlight.pageIndex}ページ目のマーカー「${displayQuote(highlight).slice(0, 20)}」を削除`);
 
   item.append(selectButton, deleteButton);
   return item;
@@ -523,7 +538,7 @@ async function deleteHighlight(highlightId) {
   const confirmed = await confirmAction({
     title: 'マーカーを削除しますか？',
     message:
-      `${highlight.pageIndex}ページ目のマーカー「${highlight.quoteText.slice(0, 60)}${highlight.quoteText.length > 60 ? '…' : ''}」` +
+      `${highlight.pageIndex}ページ目のマーカー「${displayQuote(highlight).slice(0, 60)}${displayQuote(highlight).length > 60 ? '…' : ''}」` +
       `${highlight.memo ? 'と、そのメモ' : ''}を削除します。データはこのブラウザ内に残していますが、元に戻す画面は開発予定です。`,
     confirmLabel: '削除する',
   });
@@ -564,6 +579,7 @@ function renderMemoEditor() {
   const highlight = state.highlights.find((item) => item.id === state.selectedId);
   clearTimeout(state.memo.timer);
   state.memo.dirty = false;
+  renderQuoteEditor(highlight);
 
   if (!highlight) {
     elements.memoInput.value = '';
@@ -575,10 +591,53 @@ function renderMemoEditor() {
 
   elements.memoInput.disabled = false;
   elements.memoInput.value = highlight.memo ?? '';
-  const quote = highlight.quoteText.replace(/\s+/g, ' ').trim();
+  const quote = displayQuote(highlight).replace(/\s+/g, ' ').trim();
   elements.memoTarget.textContent =
     `${colorLabel(highlight.color)}・${highlight.pageIndex}ページ目「${quote.slice(0, 40)}${quote.length > 40 ? '…' : ''}」へのメモ`;
   setMemoStatus(highlight.memo ? `保存済み（${formatTime(highlight.updatedAt)}）` : '');
+}
+
+/** OCR のマーカーを選んでいるときだけ、読み取った文章を直す欄を出す */
+function renderQuoteEditor(highlight) {
+  elements.quoteEditor.hidden = highlight?.textSource !== 'ocr';
+  if (elements.quoteEditor.hidden) return;
+  elements.quoteInput.value = joinWrappedLines(displayQuote(highlight));
+  elements.quoteReset.hidden = !highlight.quoteCorrected;
+}
+
+/**
+ * 直した文章を保存する。読み取ったままの文章（quoteText）は変えずに残す。
+ * @param {string} value 空なら、読み取ったままの文章に戻す
+ */
+async function saveQuote(value) {
+  const id = state.selectedId;
+  await saveMemo(); // メモの保存と重なって、片方が失敗するのを防ぐ
+  const highlight = state.highlights.find((item) => item.id === id);
+  if (!highlight) return;
+  const text = value.trim();
+  const quoteCorrected = text && text !== joinWrappedLines(highlight.quoteText) ? text : null;
+  if (quoteCorrected === (highlight.quoteCorrected ?? null)) return;
+
+  state.memo.saving = (async () => {
+    try {
+      const quoteNormalized = normalizeForSearch(quoteCorrected ?? highlight.quoteText);
+      const updated = await updateHighlight(id, { quoteCorrected, quoteNormalized }, highlight.updatedAt);
+      state.highlights = state.highlights.map((item) => (item.id === id ? updated : item));
+      renderListKeepingFocus();
+      if (state.selectedId === id) {
+        renderQuoteEditor(updated);
+        setMemoStatus(quoteCorrected ? '直した文章を保存しました。' : '読み取ったままの文章に戻しました。');
+      }
+    } catch (error) {
+      const message = error instanceof HighlightConflictError ? error.message : describeStorageError(error);
+      setMemoStatus(`エラー：直した文章を保存できませんでした。${message}`, true);
+    }
+  })();
+  try {
+    await state.memo.saving;
+  } finally {
+    state.memo.saving = null;
+  }
 }
 
 /**

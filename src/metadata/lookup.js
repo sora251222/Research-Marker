@@ -28,7 +28,7 @@ const API = {
   jstage: '/api/jstage',
   ncbi: '/api/ncbi',
 };
-const TIMEOUT_MS = 15000;
+const TIMEOUT_MS = 30000; // Crossref のタイトル検索は、混み合うと10秒以上かかることがある
 
 /** 外部サービスにつながらない・応答がおかしいときのエラー */
 export class LookupError extends Error {
@@ -46,6 +46,9 @@ async function request(url, type = 'json') {
   try {
     response = await fetch(url, { signal: controller.signal, headers: { Accept: type === 'json' ? 'application/json' : 'application/xml' } });
   } catch {
+    if (controller.signal.aborted) {
+      throw new LookupError('外部の書誌情報サービスが混み合っていて、時間内に応答がありませんでした。少し時間をおいて「PDFから書誌情報を取得」を押すと、もう一度探せます。');
+    }
     throw new LookupError('外部の書誌情報サービスに接続できませんでした。インターネット接続を確認してください。');
   } finally {
     clearTimeout(timer);
@@ -174,7 +177,7 @@ export function hasValue(value) {
 // ---------- タイトルで検索（候補を返すだけ。保存はしない） ----------
 
 /**
- * J-STAGE で日本語論文を探す。結果は候補として表示するだけで、保存しない（J-STAGE の規約）。
+ * J-STAGE で論文を探す（日本語・英語どちらのタイトルでも探せる）。結果は候補として表示するだけで、保存しない（J-STAGE の規約）。
  * 候補を選んだら、その DOI で JaLC から取り直して保存する。
  */
 export async function searchJstage(title) {
@@ -192,6 +195,7 @@ export async function searchJstage(title) {
     return {
       source: 'J-STAGE',
       title: (articleTitle && (text(articleTitle, 'ja') ?? text(articleTitle, 'en'))) ?? null,
+      titleEn: (articleTitle && text(articleTitle, 'en')) ?? null,
       authors: names.map((name) => cleanText(name.textContent)).filter(Boolean),
       journal: (material && (text(material, 'ja') ?? text(material, 'en'))) ?? null,
       year: text(entry, 'pubyear'),

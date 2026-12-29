@@ -35,6 +35,10 @@ export default defineConfig({
   // 「/」から始める書き方だと、サイトのいちばん上以外の場所（例：GitHub Pages の /Research-Marker/）に
   // 置いたときに見つからなくなるため。
   base: './',
+  // OCR は画面とは別の裏側の処理（Web Worker）で動かす。中で部品を分けて読み込むため、ES モジュール形式にする
+  worker: { format: 'es' },
+  // 開発中に OCR を初めて使ったとき、準備のために画面が読み込み直されるのを防ぐ
+  optimizeDeps: { include: ['@paddleocr/paddleocr-js', '@techstark/opencv-js'] },
   server: { proxy },
   preview: { proxy },
 });

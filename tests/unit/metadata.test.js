@@ -2,6 +2,7 @@
 // 変換のテストに使う値は、各サービスの実際の応答（書誌情報の部分）にもとづく
 import { describe, it, expect } from 'vitest';
 import { normalizeDoi, extractDoiCandidates, extractTitleCandidate, titleAppearsInText } from '../../src/metadata/extract.js';
+import { pickExactMatch, authorAppearsInText, compareWithCurrent } from '../../src/metadata/autofill.js';
 import { parseJalcRecord, parseCrossrefWork, parsePubmedSummary, formatWesternAuthor, initialsFromGiven, splitPages, cleanText } from '../../src/metadata/parsers.js';
 import { normalizeCjk, japaneseRatio } from '../../src/utils/japanese.js';
 import { normalizeForSearch } from '../../src/utils/search.js';
@@ -78,6 +79,19 @@ describe('タイトルの候補', () => {
     ];
     expect(extractTitleCandidate(items)).toBe('Effects of Exercise on Long-term Outcomes');
   });
+  it('同じ大きさの著者の行やページ番号を、英語のタイトルに混ぜない', () => {
+    const items = [
+      at('Modeling of Nonverbal Characteristics of', 12, 655),
+      at('Persuasive Speech', 12, 641),
+      at('Hanako Kakuu', 12, 618), at('*1', 9, 622), at(', Taro Yamada', 12, 618), at('*2', 9, 622),
+      ...body,
+      at('102', 12, 30),
+    ];
+    expect(extractTitleCandidate(items)).toBe('Modeling of Nonverbal Characteristics of Persuasive Speech');
+  });
+  it('遺伝子型の * と数字は、著者の印とみなさない', () => {
+    expect(extractTitleCandidate([at('Association of HLA-B*27 with Uveitis', 16, 700), ...body])).toBe('Association of HLA-B*27 with Uveitis');
+  });
   it('下付き文字や英数字だけの行を含むタイトルを、途切れさせない', () => {
     const items = [
       at('糖尿病患者における', 16, 730),
@@ -93,6 +107,31 @@ describe('タイトルの候補', () => {
   it('ページ全体が同じ大きさなら、候補を出さない', () => {
     expect(extractTitleCandidate(body.slice(0, 5))).toBeNull();
     expect(extractTitleCandidate([])).toBeNull();
+  });
+});
+
+describe('英語のタイトルから日本語の論文を特定する', () => {
+  const title = 'Modeling of Nonverbal Characteristics';
+  const paper = { title: '非言語情報のモデル化', titleEn: 'Modeling of nonverbal characteristics.', doi: '10.1234/a' };
+  it('全体が一致する候補が1件だけなら選ぶ', () => {
+    expect(pickExactMatch(title, [paper, { title: '別の論文', titleEn: `${title} II`, doi: '10.1234/b' }])).toBe(paper);
+  });
+  it('同じ題名が2件・一部だけ一致・短い題名・DOIなしは選ばない', () => {
+    expect(pickExactMatch(title, [paper, { ...paper, doi: '10.1234/b' }])).toBeNull();
+    expect(pickExactMatch(`${title} of Speech`, [paper])).toBeNull();
+    expect(pickExactMatch('Case Report', [{ ...paper, titleEn: 'Case Report' }])).toBeNull();
+    expect(pickExactMatch(title, [{ ...paper, doi: null }])).toBeNull();
+  });
+  it('著者の姓が PDF にあるか確かめる', () => {
+    expect(authorAppearsInText({ authorsEn: ['Kakuu H'], authors: ['架空花子'] }, 'Hanako Kakuu*1')).toBe(true);
+    expect(authorAppearsInText({ authorsEn: ['Suzuki I'], authors: ['鈴木一郎'] }, 'Hanako Kakuu*1')).toBe(false);
+  });
+  it('PDF から読み取った英語のタイトルだけを、日本語に置き換える候補にする', () => {
+    const titleRow = (source, current = title) =>
+      compareWithCurrent({ title: current, fieldSources: { title: { source } } }, { title: paper.title }).find((row) => row.key === 'title');
+    expect(titleRow('PDF').selected).toBe(true);
+    expect(titleRow('manual').selected).toBe(false);
+    expect(titleRow('PDF', '別の日本語の題名').selected).toBe(false);
   });
 });
 

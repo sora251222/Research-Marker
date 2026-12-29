@@ -6,9 +6,10 @@
   "type": "module",
   "scripts": {
     "copy-pdfjs-assets": "node scripts/copy-pdfjs-assets.mjs",
-    "predev": "npm run copy-pdfjs-assets",
+    "download-ocr-models": "node scripts/download-ocr-models.mjs",
+    "predev": "npm run copy-pdfjs-assets && npm run download-ocr-models",
     "dev": "vite",
-    "prebuild": "npm run copy-pdfjs-assets",
+    "prebuild": "npm run copy-pdfjs-assets && npm run download-ocr-models -- --required",
     "build": "vite build",
     "preview": "vite preview",
     "test": "vitest run --passWithNoTests",
@@ -21,6 +22,7 @@
     "vitest": "5.1.0"
   },
   "dependencies": {
+    "@paddleocr/paddleocr-js": "0.4.2",
     "pdfjs-dist": "6.5.438"
   }
 }

@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><title>browser check: ocr</title>
+<style>body{margin:0;font:13px sans-serif}#frames{display:flex;gap:12px;align-items:flex-start;background:#999;padding:8px}iframe{border:0;background:#fff;height:1000px}pre{white-space:pre-wrap;margin:8px}</style>
+</head><body>
+<pre id="results">running...</pre>
+<div id="frames"></div>
+<script type="module">
+// 【重要】この確認は保存データを消してから始まる。普段使う 5173 番で開いたときは、何もせずに止める
+if (location.port !== '5199') {
+  document.getElementById('results').textContent = '保存データを守るため停止しました。npm run test:browser で実行してください。';
+  throw new Error('test only');
+}
+const out = [];
+const show = () => { document.getElementById('results').textContent = out.join('\n') + '\n(in progress)'; };
+const check = (name, cond, detail = '') => { out.push((cond ? 'OK  ' : 'NG  ') + name + (cond || !detail ? '' : `  [${detail}]`)); show(); };
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const errors = [];
+const BASE = '/tests/private/phase2/';
+const near = (a, b, tol) => Math.abs(a - b) <= tol;
+
+async function waitFor(fn, timeout = 15000) {
+  const start = Date.now();
+  while (Date.now() - start < timeout) { try { if (fn()) return true; } catch {} await wait(100); }
+  return false;
+}
+async function openFrame(src, width) {
+  const f = document.createElement('iframe');
+  f.style.width = width + 'px';
+  document.getElementById('frames').append(f);
+  await new Promise((r) => { f.onload = r; f.src = src; });
+  hook(f);
+  await wait(500);
+  return f;
+}
+function hook(f) {
+  f.contentWindow.addEventListener('error', (e) => errors.push('error: ' + e.message));
+  f.contentWindow.addEventListener('unhandledrejection', (e) => errors.push('rejection: ' + (e.reason?.message ?? e.reason)));
+  const orig = f.contentWindow.console.error;
+  f.contentWindow.console.error = (...a) => { errors.push('console.error: ' + a.join(' ')); orig.apply(f.contentWindow.console, a); };
+}
+async function importFile(f, path, title) {
+  const d = f.contentDocument, w = f.contentWindow;
+  const dt = new w.DataTransfer();
+  dt.items.add(new w.File([await (await fetch(BASE + path)).blob()], path, { type: 'application/pdf' }));
+  const input = d.getElementById('file-input');
+  input.files = dt.files;
+  input.dispatchEvent(new w.Event('change', { bubbles: true }));
+  await waitFor(() => !d.getElementById('import-panel').hidden);
+  d.getElementById('import-title').value = title;
+  d.getElementById('import-save').click();
+  await waitFor(() => d.getElementById('upload-status').classList.contains('status-message--success'));
+  await wait(300);
+}
+async function openPaper(f, title) {
+  const d = f.contentDocument;
+  f.contentWindow.location.hash = '#/library';
+  await wait(200);
+  const oldSurface = d.querySelector('#document-display .page-surface'); // 前の論文の表示が残っている間は、開いたとみなさない
+  [...d.querySelectorAll('#paper-list a')].find((a) => a.textContent.includes(title)).click();
+  await waitFor(() => { const s = d.querySelector('#document-display .page-surface'); return s && s !== oldSurface; });
+  await wait(400);
+}
+
+const readStore = (name) => new Promise((resolve, reject) => {
+  const request = indexedDB.open('research-marker-local');
+  request.onerror = () => reject(request.error);
+  request.onsuccess = () => {
+    const db = request.result;
+    const all = db.transaction(name).objectStore(name).getAll();
+    all.onsuccess = () => { db.close(); resolve(all.result); };
+  };
+});
+
+try {
+  await Promise.race([new Promise((r) => { const q = indexedDB.deleteDatabase('research-marker-local'); q.onsuccess = q.onerror = q.onblocked = r; }), wait(3000)]);
+  localStorage.clear();
+
+  // ---- 1つ前の版のデータベース（OCR の置き場所がない）から始める ----
+  await new Promise((resolve, reject) => {
+    const request = indexedDB.open('research-marker-local', 2);
+    request.onerror = () => reject(request.error);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      const papers = db.createObjectStore('papers', { keyPath: 'id' });
+      papers.createIndex('createdAt', 'createdAt');
+      const files = db.createObjectStore('sourceFiles', { keyPath: 'id' });
+      files.createIndex('paperId', 'paperId');
+      files.createIndex('sha256', 'sha256');
+      db.createObjectStore('fileBlobs', { keyPath: 'fileId' });
+      db.createObjectStore('pages', { keyPath: 'id' }).createIndex('paperId', 'paperId');
+      const highlights = db.createObjectStore('highlights', { keyPath: 'id' });
+      highlights.createIndex('paperId', 'paperId');
+      highlights.createIndex('pageId', 'pageId');
+      const now = new Date().toISOString();
+      papers.add({ id: 'old', title: '前の版で保存した論文', displayName: 'old.pdf', authors: [], sourceKind: 'pdf', pageCount: 1, createdAt: now, updatedAt: now, deletedAt: null });
+      highlights.add({ id: 'old-h', paperId: 'old', pageId: 'p', quoteText: '前の版のマーカー', memo: '前の版のメモ', deletedAt: null });
+    };
+    request.onsuccess = () => { request.result.close(); resolve(); };
+  });
+  const pc = await openFrame('/#/upload', 1280);
+  const d = pc.contentDocument, w = pc.contentWindow;
+  await waitFor(() => d.getElementById('paper-list').textContent.includes('前の版で保存した論文'));
+  const oldHighlight = (await readStore('highlights'))[0];
+  check('データベースの更新：前の版の論文・マーカー・メモが残る', d.getElementById('paper-list').textContent.includes('前の版で保存した論文') && oldHighlight?.quoteText === '前の版のマーカー' && oldHighlight.memo === '前の版のメモ');
+
+  // ---- スキャンPDF の読み取り ----
+  await importFile(pc, 'scan-only.pdf', 'スキャンのOCRテスト');
+  await openPaper(pc, 'スキャンのOCRテスト');
+  const status = () => d.getElementById('ocr-status').textContent;
+  const layer = () => d.querySelector('.textLayer[data-source="ocr"]');
+  await waitFor(() => status().includes('読み取っています') || layer());
+  check('読み取り中：状況を表示し、論文は見られる', status().includes('文字情報なし') && !!d.querySelector('#document-display canvas'));
+  await waitFor(layer, 45000);
+  const text = layer()?.textContent ?? '';
+  check('読み取り：日本語の文字を選べる層ができる', /[ぁ-んァ-ヶ一-龠]{4}/.test(text), text.slice(0, 80) + status());
+  check('読み取り後：マーカーを引けると案内し、注意書きを消す', status().includes('OCRで読み取った文字') && d.getElementById('marker-page-note').hidden);
+
+  // ---- マーカー ----
+  const span = [...layer().querySelectorAll('span')].find((s) => /[ぁ-んァ-ヶ一-龠]{4}/.test(s.textContent));
+  const surface = d.querySelector('.page-surface').getBoundingClientRect();
+  const rect = span.getBoundingClientRect();
+  check('文字の層：ページの中に収まる', rect.width > 10 && rect.left >= surface.left - 2 && rect.right <= surface.right + 2);
+  const range = d.createRange();
+  range.selectNodeContents(span);
+  w.getSelection().removeAllRanges();
+  w.getSelection().addRange(range);
+  await waitFor(() => !d.getElementById('add-marker-button').disabled);
+  d.getElementById('add-marker-button').click();
+  await waitFor(() => d.querySelectorAll('#marker-list .marker-item').length === 1);
+  const readNew = async () => (await readStore('highlights')).find((h) => h.id !== 'old-h');
+  let stored = await readNew();
+  check('マーカー：読み取った文章が自動で入り、OCR の印が付く', stored.quoteText === span.textContent && stored.textSource === 'ocr' && d.querySelector('#marker-list').textContent.includes('OCR'));
+
+  // ---- 読み間違いの修正 ----
+  const input = d.getElementById('quote-input');
+  const original = stored.quoteText;
+  const edit = async (value) => { input.value = value; input.dispatchEvent(new w.Event('change', { bubbles: true })); await wait(400); };
+  check('修正欄：読み取った文章が入っている', !d.getElementById('quote-editor').hidden && input.value === original);
+  d.getElementById('memo-input').value = 'OCRのメモ';
+  d.getElementById('memo-input').dispatchEvent(new w.Event('input', { bubbles: true }));
+  await edit('直した文章 p<0.01');
+  stored = await readNew();
+  check('修正：直した文章を保存し、元の読み取り結果とメモも残る', stored.quoteCorrected === '直した文章 p<0.01' && stored.quoteText === original && stored.memo === 'OCRのメモ', JSON.stringify(stored));
+  check('修正：一覧に反映', d.getElementById('marker-list').textContent.includes('直した文章 p<0.01') && d.getElementById('marker-list').textContent.includes('修正済み'));
+  d.getElementById('evernote-button').click();
+  await waitFor(() => d.querySelector('#evernote-dialog iframe')?.srcdoc);
+  const preview = d.querySelector('#evernote-dialog iframe').srcdoc;
+  check('Evernote：直した文章と「OCRで読み取った文章」を入れる', preview.includes('直した文章 p&lt;0.01') && preview.includes('OCRで読み取った文章'));
+  d.getElementById('evernote-dialog').close();
+  d.getElementById('quote-reset').click();
+  await wait(400);
+  stored = await readNew();
+  check('修正：読み取ったままに戻せる', !stored.quoteCorrected && input.value === original && d.getElementById('quote-reset').hidden);
+
+  // ---- 開き直し ----
+  const saved = await readStore('ocrResults');
+  await openPaper(pc, 'スキャンのOCRテスト');
+  await waitFor(layer, 3000);
+  const again = await readStore('ocrResults');
+  check('開き直し：保存した結果をすぐ使い、読み取り直さない', !!layer() && again.length === 1 && again[0].createdAt === saved[0].createdAt);
+
+  check('JavaScript エラーなし', errors.length === 0, errors.join(' | '));
+} catch (e) {
+  out.push('EXCEPTION ' + e.message + '\n' + e.stack);
+}
+document.getElementById('results').textContent = out.join('\n') + '\nDONE';
+</script>
+</body></html>

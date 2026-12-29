@@ -53,7 +53,7 @@ const NOT_TITLE_LINES = [
 /**
  * 1ページ目の文字の大きさから、タイトルの候補を読み取る。PDF に書かれている文字だけを使う。
  *   1. 本文より大きな日本語の行があれば、その中で最も大きいもの（英語のタイトルのほうが大きくても、日本語を優先する）
- *   2. なければ、1ページ目でいちばん大きな文字
+ *   2. なければ、1ページ目でいちばん大きな文字（続いている行だけ。著者の行は含めない）
  * 文字の大きさによる推定なので、必ず利用者が確認できる形で使う。
  * @param {Array<{str: string, height: number, transform?: number[]}>} items PDF.js の getTextContent().items（1ページ目）
  * @returns {string|null}
@@ -88,13 +88,27 @@ function findJapaneseTitle(lines) {
   return toTitle(lines.slice(start, end + 1));
 }
 
-/** いちばん大きな文字と、ほぼ同じ大きさ（9割以上）の行をつなげる */
+// 所属の印が付いた著者の行（例：Taro Yamada*1）。HLA-B*27 のような語と区別するため、小文字のあとの印だけを見る
+const AUTHOR_LINE = /\p{Ll}{2}\s*[*＊†‡]\s*\d/u;
+
+/** いちばん大きな文字と、ほぼ同じ大きさ（9割以上）で続いている行をつなげる */
 function findLargestText(lines, pageChars) {
   const maxHeight = Math.max(...lines.map((line) => line.height));
   const largest = lines.filter((line) => line.height >= maxHeight * 0.9);
   // ページの大部分が同じ大きさなら、本文とタイトルを見分けられない
   if (countChars(largest) > pageChars * (2 / 3)) return null;
-  return toTitle(largest);
+
+  // 離れた場所にある同じ大きさの文字（ページ番号など）が混ざらないよう、続いている行ごとに分ける
+  const groups = [[]];
+  for (const line of lines) {
+    if (largest.includes(line) && !AUTHOR_LINE.test(line.text)) groups.at(-1).push(line);
+    else if (groups.at(-1).length > 0) groups.push([]);
+  }
+  for (const group of groups) {
+    const title = toTitle(group);
+    if (title) return title;
+  }
+  return null;
 }
 
 /** 文字の部品を、縦の位置が同じものどうし1行にまとめる */

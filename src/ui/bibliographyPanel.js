@@ -253,7 +253,7 @@ async function applyTitleCandidate() {
 
 let lookupBusy = false;
 
-/** 論文を開いたとき：まだ一度も自動取得していなければ自動で、要確認なら候補を表示する */
+/** 論文を開いたとき：まだ自動取得していないか「要確認」なら、自動取得を試す（決まらなければ候補を表示する） */
 function runLookupOnOpen() {
   const lookup = currentPaper?.bibliographyLookup;
   if (!currentPaper) return;
@@ -262,18 +262,17 @@ function runLookupOnOpen() {
     return;
   }
   if (currentPaper.sourceKind === 'images') {
-    setLookupStatus('画像から文字を読み取るには OCR（開発予定）が必要です。上の欄に DOI かタイトルを入力すると探せます。');
+    setLookupStatus('画像の論文は、書誌情報の自動取得（OCR の文字を使うもの）が開発予定です。上の欄に DOI かタイトルを入力すると探せます。');
     return;
   }
-  if (!lookup) runLookup('auto');
-  else if (lookup.status === 'needs-review') runLookup('pdf');
+  if (!lookup || lookup.status === 'needs-review') runLookup('auto');
 }
 
 /**
  * 書誌情報を探す。
  * @param {'auto'|'pdf'|'query'} trigger
- *   auto：初めて開いたとき（タイトルが一致すれば空いている項目に自動で反映）
- *   pdf ：ボタンや要確認のとき（取得した内容を表示し、反映する項目を選んでもらう）
+ *   auto：論文を開いたとき（タイトルが一致すれば空いている項目に自動で反映）
+ *   pdf ：ボタンを押したとき（取得した内容を表示し、反映する項目を選んでもらう）
  *   query：入力した DOI・タイトルで探す
  */
 async function runLookup(trigger) {

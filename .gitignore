@@ -7,6 +7,9 @@ dist/
 # PDF.js の補助ファイル（npm run dev / build のときに node_modules からコピーされる）
 public/pdfjs/
 
+# OCR の学習済みデータ（npm run dev / build のときに自動でダウンロードされる）
+public/ocr/
+
 # 動作確認用の一時ファイル
 __*-check.html
 

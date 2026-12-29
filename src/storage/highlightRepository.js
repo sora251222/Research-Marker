@@ -66,13 +66,30 @@ export async function updateHighlight(id, changes, expectedUpdatedAt) {
  * Evernote に転記した日時を、論文とマーカーに記録する（二重の転記を防ぐため）。
  * 内容の変更ではないので updatedAt は変えない（変えると、メモや書誌情報の編集とぶつかるため）。
  * @param {string} at コピーした日時。これよりあとにメモを変えると「転記後に変更」と分かる
+ * @returns {Promise<{paperAt: string|null, highlights: Array<[string, string|null]>}>} 記録する前の状態（取り消し用）
  */
 export async function markEvernoteExported(paperId, highlightIds, at) {
-  await runTransaction(['papers', 'highlights'], 'readwrite', async ({ papers, highlights }) => {
+  return runTransaction(['papers', 'highlights'], 'readwrite', async ({ papers, highlights }) => {
     const paper = await requestToPromise(papers.get(paperId));
     if (!paper) throw new Error('この論文は見つかりません。');
+    const previous = { paperAt: paper.evernoteExportedAt ?? null, highlights: [] };
     papers.put({ ...paper, evernoteExportedAt: at });
     for (const id of highlightIds) {
+      const highlight = await requestToPromise(highlights.get(id));
+      if (!highlight) continue;
+      previous.highlights.push([id, highlight.evernoteExportedAt ?? null]);
+      highlights.put({ ...highlight, evernoteExportedAt: at });
+    }
+    return previous;
+  });
+}
+
+/** Evernote に転記した記録を、markEvernoteExported の前の状態に戻す（記録だけを戻し、マーカーやメモは変えない） */
+export async function restoreEvernoteExported(paperId, previous) {
+  await runTransaction(['papers', 'highlights'], 'readwrite', async ({ papers, highlights }) => {
+    const paper = await requestToPromise(papers.get(paperId));
+    if (paper) papers.put({ ...paper, evernoteExportedAt: previous.paperAt });
+    for (const [id, at] of previous.highlights) {
       const highlight = await requestToPromise(highlights.get(id));
       if (highlight) highlights.put({ ...highlight, evernoteExportedAt: at });
     }

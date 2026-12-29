@@ -10,10 +10,11 @@
 //   fileBlobs   … 元ファイルの中身そのもの（変更しない）
 //   pages       … ページ（表示・OCR・マーカーの単位）
 //   highlights  … マーカーとメモ（版2で追加）
+//   ocrResults  … OCR で読み取った、ページごとの文字と位置（版3で追加。変更しない）
 
 const DB_NAME = 'research-marker-local';
 // 版を上げると onupgradeneeded が動き、足りない表だけを追加する（既存のデータは残る）
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 let databasePromise = null;
 
@@ -54,6 +55,11 @@ export function openDatabase() {
         const highlights = db.createObjectStore('highlights', { keyPath: 'id' });
         highlights.createIndex('paperId', 'paperId');
         highlights.createIndex('pageId', 'pageId');
+      }
+
+      if (event.oldVersion < 3) {
+        const ocrResults = db.createObjectStore('ocrResults', { keyPath: 'pageId' });
+        ocrResults.createIndex('paperId', 'paperId');
       }
     };
 

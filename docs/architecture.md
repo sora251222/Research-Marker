@@ -37,7 +37,7 @@
 ```
 
 - **フレームワークは使わない**（素の JavaScript）。初学者が読める・直せることを優先。
-- 追加したライブラリは **PDF.js（pdfjs-dist 6.5.438）だけ**。開発用に Vite・Vitest。
+- 追加したライブラリは **PDF.js（pdfjs-dist 6.5.438）** と **PaddleOCR.js（@paddleocr/paddleocr-js 0.4.2）** だけ。開発用に Vite・Vitest。
 - 外部に送るのは DOI・タイトルなどの検索語だけ。
 
 ---
@@ -74,7 +74,7 @@
 
 ---
 
-## 4. データ設計（IndexedDB：`research-marker-local`、版2）
+## 4. データ設計（IndexedDB：`research-marker-local`、版3）
 
 将来の Supabase のテーブルと同じ分け方にして、クラウドへ移しやすくしている。
 
@@ -82,7 +82,8 @@
 papers（論文・書誌情報）
  ├ sourceFiles（元ファイルの情報）── fileBlobs（元ファイルの中身。変更しない）
  ├ pages（ページ：表示・マーカーの単位）
- └ highlights（マーカー・メモ）……版2で追加
+ ├ highlights（マーカー・メモ）……版2で追加
+ └ ocrResults（OCR で読み取った、ページごとの行と位置）……版3で追加。変更しない
 ```
 
 | 表          | 主な項目                                                                                                                                                                                                                                                                                                                           |
@@ -91,6 +92,9 @@ papers（論文・書誌情報）
 | sourceFiles | id、paperId、kind、mimeType、originalName、size、**sha256**、width・height、orderIndex                                                                                                                                                                                                                                             |
 | pages       | id、paperId、sourceFileId、sourceIndex（PDFの何ページ目か）、orderIndex、kind、**textStatus**（has-text／no-text／image）、width・height                                                                                                                                                                                           |
 | highlights  | id、paperId、**pageId**、pageIndex、color、**quads（正規化座標の4点の四角形）**、quoteText（選んだ文字そのまま）、quoteNormalized、prefix・suffix、memo、updatedAt、deletedAt、clientRequestId                                                                                                                                     |
+
+- ocrResults の項目：pageId（1ページに1件）、paperId、engine（使ったもの）、lines（読む順に並べた text・score・quad）、createdAt。
+- OCR のマーカーは `textSource: 'ocr'`。利用者が直した文章は `quoteCorrected` に入れ、`quoteText` は読み取ったまま残す（表示は `src/highlights/quote.js`）。
 
 ### 共通のルール
 
@@ -138,13 +142,15 @@ PDF の文書情報・1〜2ページ目の文字
   │            → 取得したタイトルが PDF の文字と一致したら、空いている項目だけ自動で反映
   │            → 一致しなければ「要確認」として結果を表示し、利用者が選ぶ
   └ DOI なし → 1ページ目から読み取ったタイトルの候補で
+               英語のタイトルが J-STAGE の1件と完全に一致（著者名も照合）→ JaLC で取得して自動で反映
+               それ以外：
                J-STAGE（日本語）／Crossref（英語）を検索 → 候補から利用者が選ぶ → JaLC 等で取得
-画像・スキャンPDF → 「DOI またはタイトルで探す」欄に入力して検索（OCR は未実装）
+画像・スキャンPDF → 「DOI またはタイトルで探す」欄に入力して検索（OCR の文字はまだ使わない）
 ```
 
 - 入力済みの値は勝手に上書きしない（違う値は「今の値」と並べ、チェックを外して表示）。
 - 項目ごとに取得元（PDF・JaLC・Crossref・PubMed・手入力）を記録・表示する。
-- タイトルの候補（`extractTitleCandidate`）は、本文より大きな日本語の行を優先し、なければいちばん大きな文字を使う。大きさによる推定なので、利用者の確認なしには保存しない。
+- タイトルの候補（`extractTitleCandidate`）は、本文より大きな日本語の行を優先し、なければいちばん大きな文字（続いている行だけ。著者の行は除く）を使う。大きさによる推定なので、利用者の確認なしには保存しない。
 - J-STAGE の結果は表示するだけで保存しない（条件は spec 第9章）。「Powered by J-STAGE」を表示する。
 
 ### 5-5. 参考文献（`src/citation/vancouver.js`）
@@ -157,8 +163,24 @@ PDF の文書情報・1〜2ページ目の文字
 
 ### 5-6. Evernote 用のコピー（`src/ui/evernotePanel.js`、`src/evernote/format.js`）
 
-- 入力中のメモを保存 → 最新のマーカーを読む → 書式付き（HTML）と通常の文字を作る → クリップボードに入れる → 指定したノートを開く。
+- 入力中のメモを保存 → 最新のマーカーを読む → 書式付き（HTML）と通常の文字を作る → 内容を見せる → クリップボードに入れる → 指定したノートを開く。
+- 内容のプレビューは `sandbox` を付けた `iframe` に入れる。論文の文字がプログラムとして動くのを防ぐため。
 - 「貼り付けた」と答えたものだけ、論文とマーカーに `evernoteExportedAt` を記録する。表と版は変えていない。`updatedAt` も変えず、メモの編集とぶつからないようにしている。
+
+### 5-7. 文字の読み取り（OCR。`src/ocr/`）
+
+```
+論文を開く → 文字を選べないページを探す（ocrQueue）
+  → 今のページから1ページずつ画像にする → 裏側の処理（ocrWorker）で行ごとの文字と位置を読み取る
+  → 日本語を含まない行は PDF の文字に置き換え、読む順に並べる（layout）→ 保存
+  → 透明な文字を重ねる（ocrTextLayer）→ いつものマーカーの処理がそのまま使える
+```
+
+- 対象は、スキャン・画像のページと、日本語の論文なのに日本語の文字が2%未満のページ（日本語が図形として入っているPDF）。言語が未設定でも、1ページ目の図形が極端に多ければ試しに読み取り、日本語があれば残りも読み取る。
+- 学習済みデータ（PP-OCRv6 small、約31MB）は `scripts/download-ocr-models.mjs` が `public/ocr/` に用意し、アプリと同じ場所から配信する。論文を開いた人のブラウザは外部に接続しない。
+- 日本語の行の文献番号（[1][2] など）は、PDF に正しい番号があれば、表示するときに直す（`fixCitationNumbers`）。保存した読み取り結果は変えない。
+- 読む順は2段組みまで対応する。段の境目が見つからなければ、上から順にする。
+- 読み取りが終わるか論文を閉じると、裏側の処理を止めてメモリを解放する。
 
 ---
 
@@ -186,7 +208,7 @@ style.css                  見た目（CSS変数・レスポンシブ）
 script.js                  動きの入り口（src/ の各機能を読み込んで開始する）
 README.md                  使い方・改修の手順・どこを変えるか
 vite.config.js             開発サーバーの設定（外部APIの中継）
-scripts/copy-pdfjs-assets.mjs  PDF.js の補助ファイルのコピー
+scripts/                   PDF.js の補助ファイルのコピー、OCR のデータのダウンロード
 .github/workflows/         GitHub Pages への自動公開
 .claude/                   Claude Code の設定（settings.json）・ルール（rules/）・
                            作業の手順（skills/）
@@ -197,13 +219,14 @@ src/
                            evernotePanel, translatePanel, confirmDialog, icons）
   import/                  取り込み（fileValidation, importer）
   pdf/pdfjs.js             PDF.js の準備・描画・テキストレイヤー
-  highlights/              マーカーの位置計算（geometry）・色（colors）
+  highlights/              マーカーの位置計算（geometry）・色（colors）・表示する文章（quote）
+  ocr/                     文字の読み取り（ocrQueue, engine, ocrWorker, layout, ocrTextLayer）
   metadata/                DOI・タイトルの抽出（extract）、API（lookup）、
                            結果の変換（parsers）、自動取得の流れ（autofill）
   citation/                参考文献（vancouver）、書誌情報の入力確認（bibliographyForm）
   evernote/                Evernote に貼り付ける文章（format）
   translate/               選んだ英文の翻訳（translator）
-  storage/                 IndexedDB（db, paperRepository, highlightRepository）
+  storage/                 IndexedDB（db, paperRepository, highlightRepository, ocrRepository）
   utils/                   検索・日本語の正規化・指紋・書式・並べ替え・設定の記憶
 tests/unit/                関数の自動テスト（Vitest）
 tests/browser/             ブラウザでの動作確認（run.mjs でまとめて実行）
@@ -218,8 +241,8 @@ docs/                      この設計資料と仕様書（spec.md）
 
 | 種類                                     | 件数・内容                                                                                                     |
 | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| 関数の自動テスト（`npm test`）           | 90件：検索、ルーター、ファイル検証、書式、並べ替え、位置計算、参考文献、入力確認、書誌情報の抽出・変換         |
-| ブラウザでの確認（`npm run test:browser`） | 171件：起動3、取り込み74、マーカー41、参考文献24、書誌情報の自動取得29（自動取得だけは実際のAPIを使うため、個別に実行する） |
+| 関数の自動テスト（`npm test`）           | 124件：検索、ルーター、ファイル検証、書式、並べ替え、位置計算、参考文献、入力確認、書誌情報の抽出・変換         |
+| ブラウザでの確認（`npm run test:browser`） | 220件：起動3、取り込み80、マーカー71、参考文献24、OCR13、書誌情報の自動取得29（自動取得だけは実際のAPIを使うため、個別に実行する） |
 | 未実施                                   | 実機（iPhone・iPad・Android）での操作、利用者の実際の論文での確認、パスワード付きPDF、上限に近い大きなファイル |
 
 - `npm test` は VSCode の PowerShell で実行する（Git Bash では、ドライブ文字の表記の違いで失敗することがある）。
@@ -231,7 +254,8 @@ docs/                      この設計資料と仕様書（spec.md）
 - **データはこのブラウザの中にだけある**。閲覧データの削除で消え、別の端末・ブラウザでは見えない。元のファイルは手元にも残すこと。
 - `http://localhost:5173/` は自分のPCからしか開けない。他の人に見せるときは画面共有を使う。
 - 書誌情報の自動取得には、インターネット接続と開発サーバー（`npm run dev`）の起動が必要。
-- スキャンPDF・画像はマーカーを引けず、書誌情報も自動では読み取れない（OCR は未実装）。
+- スキャンPDF・画像の書誌情報は、自動では読み取れない（OCR の文字をまだ使っていない）。
+- OCR は1ページに20秒前後かかり、読み間違いがある（上付きの文献番号、「っ」と「つ」、「<」と「く」など）。縦書きと3段組みの読む順には対応していない。
 - 削除したデータを元に戻す画面はまだない（データ自体は残っている）。
 - 医中誌の略誌名辞書との照合、CiNii での検索は未実装。
 

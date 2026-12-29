@@ -1,6 +1,6 @@
 // ブラウザでの動作確認をまとめて実行する（npm run test:browser）
 //
-//   npm run test:browser              … 起動・取り込み・マーカー・参考文献
+//   npm run test:browser              … 起動・取り込み・マーカー・参考文献・OCR
 //   npm run test:browser -- metadata  … 書誌情報の自動取得（外部のAPIに実際に問い合わせるので、必要なときだけ）
 //
 // 専用の番号（5199）と一時的なプロフィールで Edge を動かすため、普段のブラウザに保存した論文には影響しない。
@@ -15,7 +15,7 @@ import path from 'node:path';
 const PORT = 5199;
 const TIMEOUT_MS = 60000;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const names = process.argv.length > 2 ? process.argv.slice(2) : ['startup', 'import', 'marker', 'citation'];
+const names = process.argv.length > 2 ? process.argv.slice(2) : ['startup', 'import', 'marker', 'citation', 'ocr'];
 const browser = [
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
   'C:/Program Files/Microsoft/Edge/Application/msedge.exe',

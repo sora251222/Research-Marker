@@ -132,7 +132,7 @@ try {
   // ---- 通常PDF ----
   await selectFiles(pc, [{ path: 'text-2col.pdf' }]);
   await waitFor(() => !d.getElementById('import-panel').hidden);
-  check('通常PDF：確認パネルの内容（2ページ・スキャン0）', d.getElementById('import-summary').textContent.includes('PDF・2ページ') && d.getElementById('import-summary').textContent.includes('スキャンの可能性・OCRは開発予定）：0'), d.getElementById('import-summary').textContent);
+  check('通常PDF：確認パネルの内容（2ページ・スキャン0）', d.getElementById('import-summary').textContent.includes('PDF・2ページ') && d.getElementById('import-summary').textContent.includes('スキャンの可能性）：0'), d.getElementById('import-summary').textContent);
   check('通常PDF：確認中はまだ保存しない', listCount(d) === 0 && statusOf(d).textContent.includes('まだ保存されていません'));
   check('進み具合：100%・確認待ちを表示', !d.getElementById('upload-progress').hidden && d.getElementById('upload-progress-text').textContent.includes('100%') && d.getElementById('upload-progress-bar').getAttribute('aria-valuenow') === '100');
   check('進み具合：ファイル名とPDFアイコン', d.getElementById('upload-progress-name').textContent === 'text-2col.pdf' && d.getElementById('upload-progress-icon').classList.contains('upload-progress__icon--pdf'));
@@ -241,12 +241,12 @@ try {
 
   // ---- スキャンPDF（タイトル未入力） ----
   result = await importAndSave(pc, [{ path: 'scan-only.pdf' }], '');
-  check('スキャンPDF：文字情報なしを判定', result.ok && result.summary.includes('スキャンの可能性・OCRは開発予定）：1'), result.summary + ' / ' + result.msg);
+  check('スキャンPDF：文字情報なしを判定', result.ok && result.summary.includes('スキャンの可能性）：1'), result.summary + ' / ' + result.msg);
   check('スキャンPDF：タイトル未設定はファイル名で表示', d.querySelector('#paper-list').textContent.includes('scan-only.pdf') && d.querySelector('#paper-list').textContent.includes('タイトル未設定'));
 
   // ---- 混在PDF ----
   result = await importAndSave(pc, [{ path: 'mixed.pdf' }], '混在PDFテスト');
-  check('混在PDF：文字あり1・なし1を判定', result.ok && result.summary.includes('文字情報のあるページ：1') && result.summary.includes('OCRは開発予定）：1'), result.summary);
+  check('混在PDF：文字あり1・なし1を判定', result.ok && result.summary.includes('文字情報のあるページ：1') && result.summary.includes('スキャンの可能性）：1'), result.summary);
 
   // ---- 画像3枚（PNG 2枚＋JPEG 1枚）と並べ替え ----
   const jpegBlob = await new Promise(async (resolve) => {

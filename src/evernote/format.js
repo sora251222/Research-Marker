@@ -1,7 +1,8 @@
 // Evernote に貼り付ける文章を作る（画面に依存しない純粋な関数。docs/spec.md 第11章）
 // 書式付き（HTML）と通常の文字の両方を作る。どちらが使われるかは、貼り付け先が決める。
 
-import { colorLabel } from '../highlights/colors.js';
+import { MARKER_COLORS, colorLabel } from '../highlights/colors.js';
+import { displayQuote } from '../highlights/quote.js';
 import { formatDateTime } from '../utils/format.js';
 import { joinWrappedLines } from '../utils/japanese.js';
 
@@ -20,19 +21,21 @@ const MISSING = '未入力'; // 書誌情報がないときの表示（推測で
  */
 export function buildEvernoteContent({ paper, pages, highlights, citation, isAppend, now }) {
   const title = paper.title ?? `${paper.displayName}（タイトル未入力）`;
-  const details = isAppend
-    ? []
+  // 参考文献が完成していれば、同じ内容の著者・発行年・誌名は繰り返さない
+  const bibliography = citation.canCopy
+    ? [['参考文献', citation.text]]
     : [
         ['著者', (paper.authors ?? []).join(', ') || MISSING],
         ['発行年', paper.year || MISSING],
         ['誌名', paper.journal || paper.journalAbbr || MISSING],
-        ['DOI', paper.doi || MISSING],
-        ['参考文献', citation.canCopy ? citation.text : `作成できません（不足：${citation.missing.join('、')}）`],
+        ['参考文献', `作成できません（不足：${citation.missing.join('、')}）`],
       ];
+  const details = isAppend ? [] : [...bibliography, ['DOI', paper.doi || MISSING]];
   const pagesById = new Map(pages.map((page) => [page.id, page]));
   const markers = highlights.map((highlight) => ({
+    signColor: MARKER_COLORS.find((color) => color.id === highlight.color)?.signColor ?? '#666666',
     place: describePlace(highlight, pagesById.get(highlight.pageId)),
-    quote: joinWrappedLines(highlight.quoteText),
+    quote: joinWrappedLines(displayQuote(highlight)),
     memo: highlight.memo ?? '',
   }));
 
@@ -40,12 +43,12 @@ export function buildEvernoteContent({ paper, pages, highlights, citation, isApp
   const markerHeading = `マーカー（${markers.length}件）`;
 
   const text = [
-    heading,
     title,
+    heading,
     ...details.map(([label, value]) => `${label}：${value}`),
     ...(markers.length > 0 ? ['', markerHeading] : []),
     ...markers.flatMap(({ place, quote, memo }, index) => [
-      `${index + 1}. ${place}`,
+      `${index + 1}. ■${place}`,
       `「${quote}」`,
       ...(memo ? [`メモ：${memo}`] : []),
       '',
@@ -55,13 +58,13 @@ export function buildEvernoteContent({ paper, pages, highlights, citation, isApp
     .trimEnd();
 
   const html = [
-    `<div>${escapeHtml(heading)}</div>`,
     `<div><b>${escapeHtml(title)}</b></div>`,
+    `<div>${escapeHtml(heading)}</div>`,
     ...details.map(([label, value]) => `<div>${label}：${escapeHtml(value)}</div>`),
     ...(markers.length > 0 ? [`<div><br></div><div><b>${markerHeading}</b></div>`] : []),
     ...markers.map(
-      ({ place, quote, memo }, index) =>
-        `<div>${index + 1}. ${escapeHtml(place)}</div>` +
+      ({ signColor, place, quote, memo }, index) =>
+        `<div>${index + 1}. <span style="color:${signColor}">■</span>${escapeHtml(place)}</div>` +
         `<blockquote>「${escapeHtml(quote)}」</blockquote>` +
         (memo ? `<div><b>メモ：</b>${escapeHtml(memo)}</div>` : '') +
         '<div><br></div>'
@@ -76,8 +79,8 @@ function describePlace(highlight, page) {
   const parts = [
     colorLabel(highlight.color),
     `${highlight.pageIndex}ページ目`,
-    `掲載ページ：${page?.pageLabel || '未確認'}`,
   ];
+  if (page?.pageLabel) parts.push(`掲載ページ：${page.pageLabel}`); // 分かる場合だけ書く
   if (highlight.textSource === 'ocr') parts.push('OCRで読み取った文章');
   return parts.join('・');
 }
