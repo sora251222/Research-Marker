@@ -251,8 +251,11 @@
               <p id="import-summary" class="note"></p>
               <ol id="import-file-list" class="import-file-list"></ol>
               <label for="import-title" class="field-label">論文タイトル（任意）</label>
-              <input type="text" id="import-title" class="input" maxlength="500" autocomplete="off"
-                     placeholder="空欄の場合は「タイトル未設定」として保存します">
+              <!-- textarea：長いタイトルも折り返して全体が見える入力欄 -->
+              <textarea id="import-title" class="input textarea" rows="2" maxlength="500" autocomplete="off"
+                        aria-describedby="import-title-note"
+                        placeholder="空欄の場合は「タイトル未設定」として保存します"></textarea>
+              <p id="import-title-note" class="note" hidden>PDFから読み取りました。違っていれば直してください。</p>
               <div class="button-row import-actions">
                 <button type="button" id="import-save" class="button button--primary">ライブラリに保存</button>
                 <button type="button" id="import-cancel" class="button">取り消す</button>
@@ -362,6 +365,14 @@
               <!-- 書誌情報（入力されていない項目は「未入力」と表示する。動きは src/ui/bibliographyPanel.js） -->
               <details class="panel-section" open>
                 <summary class="panel-title">書誌情報</summary>
+                <!-- タイトルが未設定のときだけ、PDFから読み取った候補を出す -->
+                <div id="bib-title-suggestion" class="bib-proposal" hidden>
+                  <p class="bib-proposal__title">タイトルの候補：<span id="bib-title-candidate"></span></p>
+                  <p class="note">PDFから読み取りました。違う場合は「書誌情報を編集」で入力してください。</p>
+                  <div class="button-row">
+                    <button type="button" id="bib-title-apply" class="button button--primary">このタイトルにする</button>
+                  </div>
+                </div>
                 <!-- dl：項目名（dt）と値（dd）の組を並べるためのタグ。中身は JavaScript が作る -->
                 <dl id="bibliography" class="bibliography"></dl>
                 <div class="button-row">
@@ -495,7 +506,7 @@
                 <p id="memo-status" class="memo-status" role="status" aria-live="polite"></p>
               </details>
 
-              <!-- 参考文献・Evernote 用コピー -->
+              <!-- 参考文献 -->
               <details class="panel-section" open>
                 <summary class="panel-title">参考文献</summary>
                 <!-- 生成した参考文献（選択してコピーすることもできる） -->
@@ -505,7 +516,6 @@
                 <div id="citation-missing" class="citation-missing" hidden></div>
                 <div class="button-row">
                   <button type="button" id="citation-copy" class="button button--primary" disabled>参考文献をコピー</button>
-                  <button type="button" class="button button--secondary" disabled>Evernote 用にコピー（開発予定）</button>
                 </div>
                 <p id="citation-copy-status" class="memo-status" role="status" aria-live="polite"></p>
 
@@ -536,6 +546,39 @@
                     <input type="checkbox" id="citation-include-doi">
                     末尾に DOI を付ける
                   </label>
+                </details>
+              </details>
+
+              <!-- Evernote 用のコピー（動きは src/ui/evernotePanel.js） -->
+              <details class="panel-section" open>
+                <summary class="panel-title">Evernote</summary>
+                <p id="evernote-summary" class="note"></p>
+                <label class="checkbox-field">
+                  <input type="checkbox" id="evernote-include-all">
+                  転記済みのマーカーも含める
+                </label>
+                <button type="button" id="evernote-copy" class="button button--primary button--block" disabled>Evernote 用にコピー</button>
+                <p id="evernote-status" class="memo-status" role="status" aria-live="polite"></p>
+                <!-- 自動でコピーできないときだけ表示する -->
+                <textarea id="evernote-manual" class="input textarea" rows="6" readonly aria-label="Evernote に貼り付ける文章" hidden></textarea>
+                <!-- 貼り付けたかの確認（「はい」のときだけ、転記済みとして記録する） -->
+                <div id="evernote-confirm" class="evernote-confirm" role="group" aria-labelledby="evernote-question" hidden>
+                  <p id="evernote-question">Evernote のノートの末尾に貼り付けましたか？</p>
+                  <div class="button-row">
+                    <button type="button" id="evernote-yes" class="button button--secondary">はい、貼り付けた</button>
+                    <button type="button" id="evernote-no" class="button">いいえ</button>
+                  </div>
+                  <a id="evernote-open" rel="noopener noreferrer" hidden>ノートが開かないときは、ここを押す</a>
+                </div>
+                <details class="citation-settings">
+                  <summary>貼り付け先のノート</summary>
+                  <form id="evernote-link-form" novalidate>
+                    <label for="evernote-link" class="field-label">ノートのリンク（任意）</label>
+                    <input type="text" id="evernote-link" class="input" maxlength="500" autocomplete="off" placeholder="例：evernote:///view/…">
+                    <p class="note">Evernote でノートのリンクをコピーして貼り付けます。指定すると、コピーしたあとにそのノートを開きます。</p>
+                    <button type="submit" class="button button--small">保存</button>
+                    <p id="evernote-link-status" class="memo-status" role="status" aria-live="polite"></p>
+                  </form>
                 </details>
               </details>
 

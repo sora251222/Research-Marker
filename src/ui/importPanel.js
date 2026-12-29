@@ -25,6 +25,7 @@ export function initImportPanel({ onSaved }) {
     summary: document.getElementById('import-summary'),
     list: document.getElementById('import-file-list'),
     title: document.getElementById('import-title'),
+    titleNote: document.getElementById('import-title-note'),
     save: document.getElementById('import-save'),
     cancel: document.getElementById('import-cancel'),
     status: document.getElementById('upload-status'),
@@ -94,6 +95,8 @@ export async function startImport(fileList) {
       abortController.signal
     );
     updateProgress(1, '確認完了・保存前の確認待ち');
+    elements.title.value = prepared.titleCandidate ?? '';
+    elements.titleNote.hidden = !prepared.titleCandidate;
     renderPanel();
     showStatus('info', '内容を確認して「ライブラリに保存」を押してください。まだ保存されていません。');
     setDropZoneStatus('確認が終わりました。下の「保存前の確認」で「ライブラリに保存」を押してください。');
@@ -312,6 +315,7 @@ function closePanel() {
   releaseThumbnails();
   elements.list.replaceChildren();
   elements.title.value = '';
+  elements.titleNote.hidden = true;
   elements.panel.hidden = true;
 }
 

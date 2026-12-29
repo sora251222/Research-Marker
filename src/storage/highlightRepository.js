@@ -62,6 +62,23 @@ export async function updateHighlight(id, changes, expectedUpdatedAt) {
   return updated;
 }
 
+/**
+ * Evernote に転記した日時を、論文とマーカーに記録する（二重の転記を防ぐため）。
+ * 内容の変更ではないので updatedAt は変えない（変えると、メモや書誌情報の編集とぶつかるため）。
+ * @param {string} at コピーした日時。これよりあとにメモを変えると「転記後に変更」と分かる
+ */
+export async function markEvernoteExported(paperId, highlightIds, at) {
+  await runTransaction(['papers', 'highlights'], 'readwrite', async ({ papers, highlights }) => {
+    const paper = await requestToPromise(papers.get(paperId));
+    if (!paper) throw new Error('この論文は見つかりません。');
+    papers.put({ ...paper, evernoteExportedAt: at });
+    for (const id of highlightIds) {
+      const highlight = await requestToPromise(highlights.get(id));
+      if (highlight) highlights.put({ ...highlight, evernoteExportedAt: at });
+    }
+  });
+}
+
 /** マーカーを削除済みにする（論理削除：データは消さずに deletedAt を記録する） */
 export async function softDeleteHighlight(id) {
   const now = new Date().toISOString();

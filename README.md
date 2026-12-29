@@ -16,6 +16,7 @@ Node.js 24 以上が必要です。VSCode のターミナル（PowerShell）で�
 | `npm test` | 関数の自動テスト（すぐ終わる） |
 | `npm run check` | 自動テスト・公開用ファイルの作成・ブラウザでの確認をまとめて行う |
 | `npm run test:browser -- metadata` | 書誌情報の自動取得の確認。外部のAPIに問い合わせるので、その機能を変えたときだけ |
+| `npm run test:access` | 開発用の Supabase で、他人のデータが見えないことを確かめる。接続情報の書き方は `tests/database/access.mjs` の先頭にある |
 
 ブラウザでの確認には、Git に含めていない素材（`tests/private/`）と Edge または Chrome が必要です。
 
@@ -43,9 +44,11 @@ Claude Code に頼むときは、`/update 変えたいこと` で1〜3を、`/pu
 | マーカーの位置・色 | `src/highlights/` |
 | 書誌情報の自動取得 | `src/metadata/` |
 | 参考文献の書式 | `src/citation/` |
+| Evernote 用の文章 | `src/evernote/` |
 | データの保存 | `src/storage/` |
+| クラウドのデータベース（保留中） | `supabase/migrations/` |
 | 複数の機能で使う小さな処理 | `src/utils/` |
-| 自動テスト | `tests/unit/`（関数）、`tests/browser/`（ブラウザ） |
+| 自動テスト | `tests/unit/`（関数）、`tests/browser/`（ブラウザ）、`tests/database/`（アクセス制限） |
 | 補助スクリプト | `scripts/` |
 | 自動公開の設定 | `.github/workflows/` |
 | Claude Code のルール・手順 | `.claude/rules/`、`.claude/skills/` |

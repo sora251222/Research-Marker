@@ -110,7 +110,7 @@ papers（論文・書誌情報）
 2. **中身の先頭バイトで形式を判定**（`%PDF`・`FF D8 FF`・`89 50 4E 47`）。拡張子との不一致、容量の上限（PDF 30MB・画像20MB・100ページ）を確認
 3. SHA-256 を計算し、重複を確認
 4. PDFはページごとに文字情報の有無を判定、画像は大きさを取得
-5. 保存前の確認（タイトルの入力、画像の並べ替え）→ 保存 → 読み直して確認
+5. 保存前の確認（PDFから読み取ったタイトルの確認・修正、画像の並べ替え）→ 保存 → 読み直して確認
 6. 保存後、裏側で書誌情報を自動取得（5-4）
 
 ### 5-2. 閲覧（`src/ui/viewer.js`、`src/pdf/pdfjs.js`）
@@ -135,13 +135,14 @@ PDF の文書情報・1〜2ページ目の文字
   │            → PubMed で NLM 形式の著者名・略誌名・英語タイトルを補う
   │            → 取得したタイトルが PDF の文字と一致したら、空いている項目だけ自動で反映
   │            → 一致しなければ「要確認」として結果を表示し、利用者が選ぶ
-  └ DOI なし → 1ページ目のいちばん大きな文字（タイトルの候補）で
+  └ DOI なし → 1ページ目から読み取ったタイトルの候補で
                J-STAGE（日本語）／Crossref（英語）を検索 → 候補から利用者が選ぶ → JaLC 等で取得
 画像・スキャンPDF → 「DOI またはタイトルで探す」欄に入力して検索（OCR は未実装）
 ```
 
 - 入力済みの値は勝手に上書きしない（違う値は「今の値」と並べ、チェックを外して表示）。
-- 項目ごとに取得元（JaLC・Crossref・PubMed・手入力）を記録・表示する。
+- 項目ごとに取得元（PDF・JaLC・Crossref・PubMed・手入力）を記録・表示する。
+- タイトルの候補（`extractTitleCandidate`）は、本文より大きな日本語の行を優先し、なければいちばん大きな文字を使う。大きさによる推定なので、利用者の確認なしには保存しない。
 - J-STAGE の結果は表示するだけで保存しない（条件は spec 第9章）。「Powered by J-STAGE」を表示する。
 
 ### 5-5. 参考文献（`src/citation/vancouver.js`）
@@ -150,6 +151,11 @@ PDF の文書情報・1〜2ページ目の文字
 - 国内形式（日本語論文の既定）と NLM 形式（英語論文の既定）。日本語論文を NLM 形式にすると `[英訳タイトル]` と末尾に `Japanese.` を付ける。
 - 著者7名以上は最初の6名＋`et al.`（`ほか`・`他` も選べる）。ページは省略しない形式（`758-761`）が既定。
 - 著者・タイトル・略誌名・発行年が足りないと、コピーできない。
+
+### 5-6. Evernote 用のコピー（`src/ui/evernotePanel.js`、`src/evernote/format.js`）
+
+- 入力中のメモを保存 → 最新のマーカーを読む → 書式付き（HTML）と通常の文字を作る → クリップボードに入れる → 指定したノートを開く。
+- 「貼り付けた」と答えたものだけ、論文とマーカーに `evernoteExportedAt` を記録する。表と版は変えていない。`updatedAt` も変えず、メモの編集とぶつからないようにしている。
 
 ---
 
@@ -185,17 +191,20 @@ src/
   router.js / state.js     画面の切り替え・アプリの状態
   ui/                      画面部品（library, uploadView, importPanel, viewer,
                            markerPanel, bibliographyPanel, sidebar, navigation,
-                           confirmDialog, icons）
+                           evernotePanel, confirmDialog, icons）
   import/                  取り込み（fileValidation, importer）
   pdf/pdfjs.js             PDF.js の準備・描画・テキストレイヤー
   highlights/              マーカーの位置計算（geometry）・色（colors）
   metadata/                DOI・タイトルの抽出（extract）、API（lookup）、
                            結果の変換（parsers）、自動取得の流れ（autofill）
   citation/                参考文献（vancouver）、書誌情報の入力確認（bibliographyForm）
+  evernote/                Evernote に貼り付ける文章（format）
   storage/                 IndexedDB（db, paperRepository, highlightRepository）
   utils/                   検索・日本語の正規化・指紋・書式・並べ替え・設定の記憶
 tests/unit/                関数の自動テスト（Vitest）
 tests/browser/             ブラウザでの動作確認（run.mjs でまとめて実行）
+tests/database/            クラウドのアクセス制限の確認（開発用の Supabase で実行）
+supabase/migrations/       クラウドの表を作るSQL（まだ適用していない）
 docs/                      この設計資料と仕様書（spec.md）
 ```
 

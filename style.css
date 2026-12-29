@@ -1845,6 +1845,14 @@ select.input {
   font-weight: var(--font-weight-medium);
 }
 
+#bib-title-suggestion {
+  margin-bottom: var(--space-4);
+}
+
+.bib-proposal__title span {
+  overflow-wrap: anywhere; /* 長い英単語があっても、枠からはみ出さない */
+}
+
 .bib-proposal__check {
   font-size: var(--font-size-meta);
 }
@@ -1930,6 +1938,19 @@ select.input {
 
 .citation-missing__optional {
   color: var(--color-text-muted);
+}
+
+/* Evernote：「貼り付けましたか？」の確認と、貼り付け先の入力 */
+.evernote-confirm {
+  padding: var(--space-3);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-meta);
+}
+
+.evernote-confirm > * + *,
+#evernote-link-form > * + * {
+  margin-top: var(--space-2);
 }
 
 /* 押せない主要ボタン：薄い緑ではなく灰色にして、押せないことをはっきり示す */

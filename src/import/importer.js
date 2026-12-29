@@ -101,7 +101,7 @@ export async function analyzeFiles(files, onProgress, signal) {
   if (items[0].kind === 'pdf') {
     items[0].pages = await inspectPdf(items[0], onProgress, signal);
     onProgress('確認が完了しました', 1);
-    return { kind: 'pdf', items };
+    return { kind: 'pdf', items, titleCandidate: items[0].pages[0]?.titleCandidate ?? null };
   }
   for (const [index, item] of items.entries()) {
     throwIfCancelled(signal);
@@ -175,7 +175,7 @@ async function inspectImage(item) {
 export async function saveImport(prepared, { title }) {
   const now = new Date().toISOString();
   const paperId = crypto.randomUUID();
-  const trimmedTitle = title.trim();
+  const trimmedTitle = title.replace(/\s*\n\s*/g, ' ').trim();
 
   const files = prepared.items.map((item, index) => ({
     record: {
@@ -231,6 +231,10 @@ export async function saveImport(prepared, { title }) {
     schemaVersion: 1,
     title: trimmedTitle || null, // 未入力なら「未設定」。推測では埋めない
     displayName: prepared.items[0].name, // タイトル未設定のときに一覧で使う名前
+    // タイトルの取得元。PDF から読み取った候補のままなら PDF、利用者が入力・修正したなら手入力
+    fieldSources: trimmedTitle
+      ? { title: { source: trimmedTitle === prepared.titleCandidate ? 'PDF' : 'manual', at: now } }
+      : {},
     authors: [],
     year: null,
     journal: null,

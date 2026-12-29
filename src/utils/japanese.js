@@ -44,3 +44,17 @@ export function compactForMatch(text) {
     .toLowerCase()
     .replace(/[\s\p{P}\p{S}]/gu, '');
 }
+
+/**
+ * PDF の行の折り返しで入った改行をつなぐ（保存してあるマーカーの原文には使わず、コピーやタイトルの候補を読みやすくする）。
+ * 日本語どうしとハイフンのあとは詰め、それ以外は空白を1つ入れる。
+ */
+export function joinWrappedLines(text) {
+  return String(text ?? '')
+    .trim()
+    .replace(/(\S)\s*\n\s*(?=(\S))/g, (_, before, after) => {
+      const isJapanese = /[\u3000-\u9fff\uf900-\ufaff\uff00-\uffef]/;
+      const canJoin = before === '-' || (isJapanese.test(before) && isJapanese.test(after));
+      return canJoin ? before : `${before} `;
+    });
+}

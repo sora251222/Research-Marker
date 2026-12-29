@@ -14,16 +14,19 @@ import {
   findBibliographyFromQuery,
   compareWithCurrent,
   applyRows,
+  readPdfForMetadata,
 } from '../metadata/autofill.js';
+import { extractTitleCandidate } from '../metadata/extract.js';
 import { lookupByDoi, LookupError, METADATA_LOOKUP_AVAILABLE, LOOKUP_UNAVAILABLE_MESSAGE } from '../metadata/lookup.js';
 import { recordLookupResult } from '../storage/paperRepository.js';
 
 // 取得元の表示名
-const SOURCE_LABELS = { manual: '手入力', JaLC: 'JaLC', Crossref: 'Crossref', PubMed: 'PubMed' };
+const SOURCE_LABELS = { manual: '手入力', PDF: 'PDF', JaLC: 'JaLC', Crossref: 'Crossref', PubMed: 'PubMed' };
 
 let elements;
 let onChangedCallback = async () => {};
 let currentPaper = null;
+let titleCandidate = null; // タイトル未設定の論文で、PDF から読み取ったタイトルの候補
 let isSaving = false;
 let settings = { ...DEFAULT_CITATION_SETTINGS };
 
@@ -70,12 +73,16 @@ export function initBibliographyPanel({ onChanged }) {
     lookupSubmit: document.getElementById('bib-lookup-submit'),
     lookupStatus: document.getElementById('bib-lookup-status'),
     proposal: document.getElementById('bib-proposal'),
+    titleSuggestion: document.getElementById('bib-title-suggestion'),
+    titleCandidate: document.getElementById('bib-title-candidate'),
+    titleApply: document.getElementById('bib-title-apply'),
   };
 
   loadSettings();
 
   onViewerEvent('paperOpened', (bundle) => {
     currentPaper = bundle.paper;
+    titleCandidate = null;
     closeForm();
     hideStatus();
     clearProposal();
@@ -83,15 +90,18 @@ export function initBibliographyPanel({ onChanged }) {
     elements.lookupQuery.value = '';
     renderAll();
     runLookupOnOpen();
+    suggestTitle();
   });
   onViewerEvent('paperClosed', () => {
     currentPaper = null;
+    titleCandidate = null;
     closeForm();
     clearProposal();
     setLookupStatus('');
     renderAll();
   });
 
+  elements.titleApply.addEventListener('click', applyTitleCandidate);
   elements.autoButton.addEventListener('click', () => runLookup('pdf'));
   elements.lookupForm.addEventListener('submit', (event) => {
     event.preventDefault();
@@ -186,6 +196,55 @@ function renderBibliography() {
   elements.autoButton.hidden = currentPaper?.sourceKind === 'images' || !METADATA_LOOKUP_AVAILABLE;
   elements.lookupSubmit.disabled = !currentPaper || lookupBusy || !METADATA_LOOKUP_AVAILABLE;
   elements.lookupQuery.disabled = !METADATA_LOOKUP_AVAILABLE;
+  renderTitleSuggestion();
+}
+
+// ---------- タイトルの候補（保存済みで、タイトルが未設定の論文） ----------
+
+/** PDF の1ページ目からタイトルの候補を読み取って表示する。利用者が選ぶまで保存しない */
+async function suggestTitle() {
+  if (!currentPaper || currentPaper.title || currentPaper.sourceKind !== 'pdf') return;
+  const paperId = currentPaper.id;
+  try {
+    const pdf = await readPdfForMetadata(paperId);
+    if (currentPaper?.id !== paperId) return; // 読み取っている間に、別の論文を開いた
+    titleCandidate = extractTitleCandidate(pdf.firstPageItems ?? []);
+    renderTitleSuggestion();
+  } catch (error) {
+    console.warn('タイトルの候補を読み取れませんでした', error); // 候補が出ないだけで、手入力はできる
+  }
+}
+
+function renderTitleSuggestion() {
+  // 編集フォームを開いている間は、入力中のタイトルとぶつからないように隠す
+  const isShown = Boolean(titleCandidate && currentPaper && !currentPaper.title && elements.form.hidden);
+  elements.titleSuggestion.hidden = !isShown;
+  elements.titleCandidate.textContent = isShown ? titleCandidate : '';
+  elements.titleApply.disabled = lookupBusy || isSaving; // 自動取得の保存と重ならないようにする
+}
+
+async function applyTitleCandidate() {
+  if (!currentPaper || currentPaper.title || !titleCandidate || isSaving || lookupBusy) return;
+  const paper = currentPaper;
+  isSaving = true;
+  renderTitleSuggestion();
+  try {
+    const updated = await updatePaperBibliography(paper.id, { title: titleCandidate }, paper.updatedAt, { title: 'PDF' });
+    if (currentPaper?.id === paper.id) {
+      currentPaper = updated;
+      updateCurrentPaper(updated); // 閲覧画面の見出しも新しいタイトルにする
+      renderAll();
+      showStatus('success', 'タイトルを設定しました。');
+      elements.editButton.focus();
+    }
+    await onChangedCallback(); // ライブラリの一覧も新しい内容にする
+  } catch (error) {
+    if (currentPaper?.id !== paper.id) return;
+    showStatus('error', error instanceof PaperConflictError ? error.message : `タイトルを設定できませんでした。${describeStorageError(error)}`);
+  } finally {
+    isSaving = false;
+    renderTitleSuggestion();
+  }
 }
 
 // ---------- 書誌情報の自動取得 ----------
@@ -519,6 +578,7 @@ function openForm() {
   elements.form.hidden = false;
   elements.editButton.disabled = true;
   hideStatus();
+  renderTitleSuggestion();
   document.getElementById('bib-title').focus();
 }
 
@@ -526,6 +586,7 @@ function closeForm() {
   elements.form.hidden = true;
   elements.formError.hidden = true;
   elements.editButton.disabled = !currentPaper;
+  renderTitleSuggestion();
 }
 
 async function saveForm() {
@@ -571,6 +632,11 @@ function showFormError(message) {
 }
 
 // ---------- 参考文献 ----------
+
+/** 今の参考文献の設定（Evernote 用のコピーでも同じ書式を使う） */
+export function getCitationSettings() {
+  return { ...settings };
+}
 
 function loadSettings() {
   const saved = readPreference('citationSettings', {});

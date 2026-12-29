@@ -11,6 +11,7 @@ import { initImportPanel } from './src/ui/importPanel.js';
 import { initViewer, showPaperInViewer, closeViewer } from './src/ui/viewer.js';
 import { initMarkerPanel } from './src/ui/markerPanel.js';
 import { initBibliographyPanel } from './src/ui/bibliographyPanel.js';
+import { initEvernotePanel } from './src/ui/evernotePanel.js';
 
 // JavaScript が正しく動き出したので、起動の案内（index.html の #boot-message）を消す
 document.getElementById('boot-message')?.remove();
@@ -36,6 +37,7 @@ initImportPanel({ onSaved: refreshPapers });
 initViewer();
 initMarkerPanel();
 initBibliographyPanel({ onChanged: refreshPapers });
+initEvernotePanel();
 refreshPapers();
 
 startRouter((route, { isInitial }) => {

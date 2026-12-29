@@ -251,6 +251,70 @@ try {
   pc.style.width = '1280px';
   await wait(600);
 
+  // ---- Evernote 用のコピー ----
+  const ew = pc.contentWindow;
+  const copies = [];
+  Object.defineProperty(ew.navigator, 'clipboard', { configurable: true, value: { write: async ([item]) => { copies.push({ html: await (await item.getType('text/html')).text(), text: await (await item.getType('text/plain')).text() }); } } });
+  const opened = [];
+  d.addEventListener('click', (e) => { const a = e.target.closest?.('#evernote-open'); if (a) { e.preventDefault(); opened.push(a.href); } }, true); // 実際には開かず、開こうとしたことだけ記録する
+  const summary = () => d.getElementById('evernote-summary').textContent;
+  const copyButton = d.getElementById('evernote-copy');
+  const pressCopy = async () => { const n = copies.length; copyButton.click(); await waitFor(() => copies.length > n && !d.getElementById('evernote-confirm').hidden, 5000); await wait(200); };
+  await waitFor(() => summary().includes('2件（全2件）'));
+  check('Evernote：転記していない件数を表示', summary() === 'まだ転記していないマーカー：2件（全2件）' && !copyButton.disabled, summary());
+  const setLink = async (value) => { d.getElementById('evernote-link').value = value; d.getElementById('evernote-link-form').requestSubmit(); await wait(100); };
+  await setLink('https://example.com/');
+  check('Evernote：Evernote 以外のリンクは断る', d.getElementById('evernote-link-status').textContent.includes('エラー'));
+  await setLink('evernote:///view/1/s1/test/test/');
+  [...d.querySelectorAll('#marker-list .marker-item__main')][0].click();
+  await wait(300);
+  const memoNow = d.getElementById('memo-input');
+  memoNow.value = '入力してすぐコピー <b>';
+  memoNow.dispatchEvent(new ew.Event('input', { bubbles: true }));
+  await pressCopy();
+  check('Evernote：入力中のメモを保存してからコピーする', copies[0].text.includes('メモ：入力してすぐコピー <b>') && (await readHighlights()).some((h) => h.memo === '入力してすぐコピー <b>'));
+  check('Evernote：論文名・参考文献・2件のマーカー・ページを含む', ['網膜症マーカーテスト', '参考文献：', 'マーカー（2件）', '1ページ目', '2ページ目', '2ページ目のメモ'].every((part) => copies[0].text.includes(part)));
+  check('Evernote：書式付きでは記号を無害な形にする', copies[0].html.includes('&lt;b&gt;') && copies[0].html.includes('<blockquote>'));
+  check('Evernote：指定したノートを開く', opened.length === 1 && opened[0].startsWith('evernote:///view/'), opened.join());
+  check('Evernote：答える前は転記済みにしない', (await readHighlights()).every((h) => !h.evernoteExportedAt));
+  d.getElementById('evernote-no').click();
+  await wait(300);
+  check('Evernote：「いいえ」なら、もう一度コピーできる', summary().includes('2件（全2件）') && !copyButton.disabled && d.getElementById('evernote-confirm').hidden);
+  await pressCopy();
+  const updatedBefore = JSON.stringify((await readHighlights()).map((h) => h.updatedAt));
+  d.getElementById('evernote-yes').click();
+  await waitFor(() => summary().includes('0件（全2件）'));
+  await wait(200);
+  check('Evernote：「はい」で転記済みになり、二重にコピーできない', summary().includes('0件（全2件）') && copyButton.disabled && d.getElementById('evernote-confirm').hidden);
+  check('Evernote：転記の記録では、更新日時を変えない', JSON.stringify((await readHighlights()).map((h) => h.updatedAt)) === updatedBefore);
+  memoNow.value = '転記後に変更';
+  memoNow.dispatchEvent(new ew.Event('input', { bubbles: true }));
+  await waitFor(() => summary().includes('メモを変えたマーカー：1件'), 5000);
+  check('Evernote：転記後にメモを変えたことが分かる（保存も成功する）', summary().includes('メモを変えたマーカー：1件') && d.getElementById('memo-status').textContent.includes('保存しました'), summary());
+  const index3 = textSpans(d).findIndex((s, i) => i > 5 && s.textContent.trim().length >= 6);
+  selectSpanRange(pc, index3, index3);
+  await waitFor(() => !d.getElementById('add-marker-button').disabled);
+  d.getElementById('add-marker-button').click();
+  await waitFor(() => summary().includes('1件（全3件）'));
+  await pressCopy();
+  check('Evernote：2回目は新しい1件だけを「追記」としてコピー', copies.at(-1).text.includes('（追記）') && copies.at(-1).text.includes('マーカー（1件）') && !copies.at(-1).text.includes('参考文献：'), copies.at(-1).text);
+  d.getElementById('evernote-include-all').click();
+  await wait(200);
+  await pressCopy();
+  check('Evernote：「転記済みも含める」で全部コピー', copies.at(-1).text.includes('マーカー（3件）') && copies.at(-1).text.includes('転記後に変更'));
+  Object.defineProperty(ew.navigator, 'clipboard', { configurable: true, value: { write: async () => { throw new Error('denied'); } } });
+  copyButton.click();
+  await waitFor(() => !d.getElementById('evernote-manual').hidden);
+  check('Evernote：コピーできない環境では、文章を表示する', d.getElementById('evernote-manual').value.includes('マーカー（3件）') && d.getElementById('evernote-status').textContent.includes('Ctrl + C'));
+  d.getElementById('evernote-yes').click();
+  await waitFor(() => summary().includes('0件（全3件）'));
+  // 追加した3件目を消して、元の2件に戻す（このあとの確認のため）
+  const third = (await readHighlights()).sort((a, b) => a.createdAt.localeCompare(b.createdAt)).at(-1);
+  d.querySelector(`button[data-delete-id="${third.id}"]`).click();
+  await wait(150);
+  d.getElementById('confirm-ok').click();
+  await waitFor(() => d.querySelectorAll('#marker-list .marker-item').length === 2);
+
   // ---- 削除 ----
   const deleteButton = [...d.querySelectorAll('#marker-list .marker-item')][1].querySelector('.marker-item__delete');
   deleteButton.click();
@@ -265,7 +329,7 @@ try {
   d.getElementById('confirm-ok').click();
   await waitFor(() => d.querySelectorAll('#marker-list .marker-item').length === 1);
   stored = await readHighlights();
-  check('削除：一覧から外れ、データは論理削除', d.querySelectorAll('#marker-list .marker-item').length === 1 && stored.length === 2 && stored.filter((h) => h.deletedAt).length === 1);
+  check('削除：一覧から外れ、データは論理削除', d.querySelectorAll('#marker-list .marker-item').length === 1 && stored.length === 3 && stored.filter((h) => h.deletedAt).length === 2);
 
   // ---- スキャンPDF ----
   await openPaper(pc, 'スキャンテスト');

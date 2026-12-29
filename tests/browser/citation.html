@@ -79,7 +79,7 @@ try {
   await openPaper(pc, '参考文献テスト');
 
   // ---- 初期状態：タイトルだけ ----
-  check('初期：書誌情報は「未入力」表示', d.querySelector('#bibliography').textContent.includes('未入力') && d.querySelector('#bibliography dd').textContent === '参考文献テスト');
+  check('初期：書誌情報は「未入力」表示', d.querySelector('#bibliography').textContent.includes('未入力') && d.querySelector('#bibliography dd').textContent === '参考文献テスト 手入力'); // 値のあとに取得元を表示する
   check('初期：参考文献はタイトルだけ・不足を表示', citation(d) === '参考文献テスト.' && d.getElementById('citation-missing').textContent.includes('著者、略誌名、発行年'));
   check('初期：不足があるとコピーできない', d.getElementById('citation-copy').disabled);
   check('初期：書式は国内形式（自動）', d.getElementById('citation-style-label').textContent.includes('国内形式（自動）'));

@@ -13,6 +13,7 @@
     "preview": "vite preview",
     "test": "vitest run --passWithNoTests",
     "test:browser": "node tests/browser/run.mjs",
+    "test:access": "node --env-file=.env.test.local tests/database/access.mjs",
     "check": "npm test && npm run build && npm run test:browser"
   },
   "devDependencies": {

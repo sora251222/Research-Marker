@@ -3,6 +3,7 @@
 import * as pdfjsLib from 'pdfjs-dist';
 // ?url：ファイルの中身ではなく「配信されるURL」を受け取る Vite の書き方
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import { extractTitleCandidate } from '../metadata/extract.js';
 
 // PDFの解析は重いので、画面とは別の裏側の処理（Web Worker）で行う
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
@@ -63,6 +64,7 @@ export async function inspectPdfPage(pdfDocument, pageNumber) {
       height: viewport.height,
       textStatus: charCount >= MIN_TEXT_CHARS ? 'has-text' : 'no-text',
       charCount,
+      titleCandidate: pageNumber === 1 ? extractTitleCandidate(textContent.items) : null,
     };
   } finally {
     page.cleanup(); // ページ単位の一時データを解放してメモリを節約する

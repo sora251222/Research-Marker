@@ -51,6 +51,7 @@ async function selectFiles(f, specs) {
     dt.items.add(new w.File([blob], spec.name ?? spec.path, { type: spec.type ?? blob.type }));
   }
   const input = f.contentDocument.getElementById('file-input');
+  await waitFor(() => !input.disabled); // 前の処理が終わるまでは、画面でもファイルを選べない
   input.files = dt.files;
   input.dispatchEvent(new w.Event('change', { bubbles: true }));
 }
@@ -158,6 +159,85 @@ try {
   let result = await importAndSave(pc, [{ path: 'text-2col.pdf' }], '2型糖尿病患者における網膜症（テスト）');
   check('通常PDF：保存完了の表示', result.ok && result.msg.includes('保存が完了'), result.msg);
   check('通常PDF：一覧に追加', listCount(d) === 1 && d.querySelector('#paper-list').textContent.includes('網膜症（テスト）'));
+
+  // ---- PDFからタイトルを読み取る ----
+  const titlePdf = (title) => {
+    const lines = Array.from({ length: 12 }, (_, i) => '1 0 0 1 60 ' + (560 - i * 16) + ' Tm (This is an ordinary line of body text used for checking.) Tj').join('\n');
+    const stream = 'BT\n/F1 22 Tf 1 0 0 1 60 700 Tm (' + title + ') Tj\n1 0 0 1 60 672 Tm (Read From Page One) Tj\n/F1 10 Tf\n' + lines + '\nET';
+    const objects = ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>',
+      '<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources<</Font<</F1 5 0 R>>>>/Contents 4 0 R>>',
+      '<</Length ' + stream.length + '>>\nstream\n' + stream + '\nendstream', '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>'];
+    let pdf = '%PDF-1.4\n';
+    const offsets = objects.map((body, i) => { const at = pdf.length; pdf += (i + 1) + ' 0 obj\n' + body + '\nendobj\n'; return at; });
+    const xref = pdf.length;
+    pdf += 'xref\n0 6\n0000000000 65535 f \n' + offsets.map((at) => String(at).padStart(10, '0') + ' 00000 n \n').join('');
+    pdf += 'trailer\n<</Size 6/Root 1 0 R>>\nstartxref\n' + xref + '\n%%EOF';
+    return new Blob([pdf], { type: 'application/pdf' });
+  };
+  const storedPaper = (name) => new Promise((resolve, reject) => {
+    const open = indexedDB.open('research-marker-local');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const all = open.result.transaction('papers').objectStore('papers').getAll();
+      all.onsuccess = () => { open.result.close(); resolve(all.result.find((p) => p.displayName === name)); };
+    };
+  });
+  const titleInput = d.getElementById('import-title');
+  const titleNote = d.getElementById('import-title-note');
+  const saveAndWait = async () => {
+    const before = listCount(d);
+    d.getElementById('import-save').click();
+    await waitFor(() => listCount(d) === before + 1);
+  };
+
+  await selectFiles(pc, [{ blob: titlePdf('First Sample Title'), name: '18_001.pdf' }]);
+  await waitFor(() => !d.getElementById('import-panel').hidden);
+  check('タイトル：PDFから読み取って入力済みにする', titleInput.value === 'First Sample Title Read From Page One' && !titleNote.hidden, titleInput.value);
+  await saveAndWait();
+  let stored = await storedPaper('18_001.pdf');
+  check('タイトル：そのまま保存すると取得元は PDF', stored?.title === 'First Sample Title Read From Page One' && stored.fieldSources.title.source === 'PDF', JSON.stringify(stored?.fieldSources));
+
+  await selectFiles(pc, [{ blob: titlePdf('Second Sample Title'), name: '18_002.pdf' }]);
+  await waitFor(() => !d.getElementById('import-panel').hidden);
+  titleInput.value = '自分で直した\nタイトル';
+  await saveAndWait();
+  stored = await storedPaper('18_002.pdf');
+  check('タイトル：直して保存すると取得元は手入力（改行は空白）', stored?.title === '自分で直した タイトル' && stored.fieldSources.title.source === 'manual', JSON.stringify(stored?.title));
+
+  // 以前に「タイトル未設定」で保存した論文
+  await selectFiles(pc, [{ blob: titlePdf('Third Sample Title'), name: '18_003.pdf' }]);
+  await waitFor(() => !d.getElementById('import-panel').hidden);
+  titleInput.value = '';
+  await saveAndWait();
+  await openPaper(pc, '18_003.pdf');
+  const suggestion = d.getElementById('bib-title-suggestion');
+  await waitFor(() => !suggestion.hidden);
+  check('保存済み：タイトルの候補を表示し、まだ設定しない', !suggestion.hidden && suggestion.textContent.includes('Third Sample Title Read From Page One') && (await storedPaper('18_003.pdf')).title === null);
+  d.getElementById('bib-edit').click();
+  check('保存済み：編集中は候補を隠す', suggestion.hidden);
+  d.getElementById('bib-cancel').click();
+  await waitFor(() => !d.getElementById('bib-title-apply').disabled, 60000); // 書誌情報の自動取得が終わるのを待つ
+  d.getElementById('bib-title-apply').click();
+  await waitFor(() => d.getElementById('viewer-heading').textContent === 'Third Sample Title Read From Page One');
+  stored = await storedPaper('18_003.pdf');
+  check('保存済み：「このタイトルにする」で見出し・一覧・取得元に反映', stored.title === 'Third Sample Title Read From Page One' && stored.fieldSources.title.source === 'PDF' && suggestion.hidden && d.getElementById('viewer-title-tag').hidden && d.querySelector('#paper-list').textContent.includes('Third Sample Title'), JSON.stringify(stored.title));
+
+  // この先の確認は件数を数えるので、ここで足した3件を取り除く（一時プロファイルの中だけ）
+  await new Promise((resolve, reject) => {
+    const open = indexedDB.open('research-marker-local');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const tx = open.result.transaction('papers', 'readwrite');
+      const store = tx.objectStore('papers');
+      store.getAll().onsuccess = (event) => event.target.result.filter((p) => p.displayName.startsWith('18_00')).forEach((p) => store.put({ ...p, deletedAt: p.createdAt }));
+      tx.oncomplete = () => { open.result.close(); resolve(); };
+    };
+  });
+  pc.contentWindow.location.hash = '#/upload';
+  await new Promise((r) => { pc.onload = r; pc.contentWindow.location.reload(); });
+  hookErrors(pc);
+  d = pc.contentDocument;
+  await waitFor(() => listCount(d) === 1);
 
   // ---- スキャンPDF（タイトル未入力） ----
   result = await importAndSave(pc, [{ path: 'scan-only.pdf' }], '');

@@ -50,6 +50,50 @@ describe('タイトルの候補', () => {
   it('短すぎる候補は使わない', () => {
     expect(extractTitleCandidate([{ str: 'JMS', height: 20 }, { str: '本文', height: 10 }])).toBeNull();
   });
+
+  // y：ページの下からの位置（PDF.js の transform の6番目の値）
+  const at = (str, height, y) => ({ str, height, transform: [height, 0, 0, height, 50, y] });
+  const body = Array.from({ length: 10 }, (_, i) => at('この研究では対象者の経過を観察して結果を比較した。', 10, 400 - i * 14));
+
+  it('英語のタイトルのほうが大きくても、日本語のタイトルを優先する', () => {
+    const items = [
+      at('原著論文', 16, 760),
+      at('話し方における非言語情報の', 14, 730),
+      at('特徴のモデル化', 14, 712),
+      at('Modeling of Nonverbal Characteristics', 18, 680),
+      at('in Speech', 18, 660),
+      at('山田 太郎', 11, 640),
+      ...body,
+    ];
+    expect(extractTitleCandidate(items)).toBe('話し方における非言語情報の特徴のモデル化');
+  });
+  it('雑誌名や本文の見出しは、日本語のタイトルとみなさない', () => {
+    const items = [
+      at('日本架空医学会雑誌', 18, 780),
+      at('Effects of Exercise on', 20, 730),
+      at('Long-', 20, 708),
+      at('term Outcomes*', 20, 686),
+      at('1. はじめに', 13, 600),
+      ...body,
+    ];
+    expect(extractTitleCandidate(items)).toBe('Effects of Exercise on Long-term Outcomes');
+  });
+  it('下付き文字や英数字だけの行を含むタイトルを、途切れさせない', () => {
+    const items = [
+      at('糖尿病患者における', 16, 730),
+      at('HbA', 16, 710), at('1c', 9, 707), { str: ' ', height: 0 }, at('and BMI', 16, 710),
+      at('の変化', 16, 690),
+      ...body,
+    ];
+    expect(extractTitleCandidate(items)).toBe('糖尿病患者における HbA1c and BMI の変化');
+  });
+  it('部首の文字だけを通常の漢字に直し、全角の英数字は変えない', () => {
+    expect(extractTitleCandidate([at('⻑期経過をみた２型糖尿病', 16, 730), ...body])).toBe('長期経過をみた２型糖尿病');
+  });
+  it('ページ全体が同じ大きさなら、候補を出さない', () => {
+    expect(extractTitleCandidate(body.slice(0, 5))).toBeNull();
+    expect(extractTitleCandidate([])).toBeNull();
+  });
 });
 
 describe('タイトルの照合（自動で採用してよいか）', () => {

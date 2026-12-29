@@ -37,6 +37,20 @@ const state = {
   memo: { dirty: false, timer: null, saving: null },
 };
 
+// マーカーやメモが変わったことを、ほかの機能（Evernote 用のコピー）に知らせるための受け口
+const changeListeners = [];
+
+/** マーカーの追加・削除、メモの保存があったときに呼ぶ関数を登録する */
+export function onMarkersChanged(callback) {
+  changeListeners.push(callback);
+}
+
+/** 入力中のメモを保存する。保存していない内容が残らなければ true */
+export async function flushMemo() {
+  await saveMemo();
+  return !state.memo.dirty;
+}
+
 export function initMarkerPanel() {
   elements = {
     display: document.getElementById('document-display'),
@@ -419,6 +433,7 @@ async function selectHighlight(highlightId, { goToPage = false, focusList = fals
 }
 
 function renderList() {
+  changeListeners.forEach((callback) => callback());
   const highlights = state.highlights;
   elements.count.textContent = highlights.length > 0 ? `（${highlights.length}）` : '';
 
