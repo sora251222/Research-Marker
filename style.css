@@ -187,10 +187,64 @@ textarea {
    CSS Grid：画面を「列」と「行」のマス目に分けて配置する仕組み
    --------------------------------------------------------- */
 .app-shell {
+  position: relative; /* 幅を変えるつまみを置く基準 */
   display: grid;
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
   min-height: 100vh;
   transition: grid-template-columns var(--transition); /* サイドバー開閉の短い動き */
+}
+
+/* 列の幅を変えるつまみ（動きは src/ui/columnResizer.js）
+   列の境目に重ねて置く。縦に長いページでも見えるよう、印は画面の中ほどに留める */
+.column-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 1;
+  width: 0.875rem;
+  cursor: col-resize;
+  touch-action: none; /* 指で動かしたときに、画面がスクロールしないようにする */
+}
+
+#sidebar-resizer {
+  left: var(--sidebar-width);
+}
+
+#panel-resizer {
+  right: calc(var(--panel-width) + (var(--space-5) - 0.875rem) / 2);
+}
+
+.column-resizer::after {
+  content: "";
+  position: sticky;
+  top: 45vh;
+  display: block;
+  width: 0.3125rem;
+  height: 3rem;
+  margin: 0 auto;
+  border-radius: 999px;
+  background-color: var(--color-border);
+  transition: background-color var(--transition);
+}
+
+.column-resizer:hover::after,
+.column-resizer:focus-visible::after {
+  background-color: var(--color-accent);
+}
+
+/* 折りたたんだメニューは幅を変えない */
+body[data-sidebar="compact"] #sidebar-resizer {
+  display: none;
+}
+
+/* 動かしている間：文字を選ばせず、すぐに追いかけさせる */
+.is-resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+
+.is-resizing .app-shell {
+  transition: none;
 }
 
 /* JavaScript を読み込めなかったときの起動の案内（JavaScript が動くと消える） */
@@ -1279,6 +1333,7 @@ body[data-view="viewer"] main {
 
 /* 表示エリアと右パネルを横に並べる */
 .viewer-layout {
+  position: relative; /* 幅を変えるつまみを置く基準 */
   display: grid;
   grid-template-columns: minmax(0, 1fr) var(--panel-width);
   gap: var(--space-5);
@@ -1577,6 +1632,26 @@ details[open] > .panel-title::after {
   font-size: var(--font-size-meta);
   line-height: 1.6;
   overflow-wrap: anywhere;
+}
+
+/* 選択中のマーカーの引用文献：文章と削除ボタンの下に、幅いっぱいで置く */
+.marker-item:has(.marker-item__references) {
+  flex-wrap: wrap;
+}
+
+.marker-item__references {
+  flex-basis: 100%;
+  padding: var(--space-2) var(--space-1) var(--space-1);
+  border-top: 1px solid var(--color-border);
+  font-size: var(--font-size-small);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.marker-item__references ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .marker-item__delete {
@@ -2106,6 +2181,10 @@ select.input {
 
   .site-footer {
     padding: var(--space-4) var(--space-5) var(--space-5);
+  }
+
+  .column-resizer {
+    display: none;
   }
 
   /* 閲覧画面：論文を上、パネルを下に */

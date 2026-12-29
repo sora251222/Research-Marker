@@ -1,12 +1,13 @@
 // 開いている論文のうち、文字を選べないページを順番に OCR で読み取る
 //   対象：文字情報のないページ（スキャン・画像）と、日本語の論文なのに日本語の文字を取り出せないページ
-//   順番：今見ているページ → その次のページ → …。1ページごとに保存し、次に開いたときは続きから始める
+//   順番：今見ているページ → 文献一覧のページ → 今見ているページの続き → …。1ページごとに保存し、次に開いたときは続きから始める
 
 import { createOcrEngine, OCR_ENGINE } from './engine.js';
-import { orderLines, preferPdfText, fixCitationNumbers, hasJapaneseLines } from './layout.js';
-import { listOcrResults, saveOcrResult } from '../storage/ocrRepository.js';
+import { orderLines, preferPdfText, fixCitationNumbers, groupPdfLines, hasJapaneseLines } from './layout.js';
+import { listOcrResults, saveOcrResult, OCR_FORMAT } from '../storage/ocrRepository.js';
 import { OPS } from 'pdfjs-dist';
 import { resolveLanguage } from '../citation/vancouver.js';
+import { findReferencePages } from '../citation/references.js';
 import { japaneseRatio } from '../utils/japanese.js';
 
 const RENDER_SCALE = 200 / 72; // 200dpi で描く（PDF の1ポイント = 1/72 インチ）
@@ -27,7 +28,7 @@ export function createOcrQueue({ bundle, pdfDocument, getFileBlob, getPageIndex,
   const { pages } = bundle;
   const results = new Map(); // ページID → 保存した結果
   const pdfTexts = new Map(); // ページID → PDF に記録されている文字と位置
-  const displayLines = new Map(); // ページID → 画面で使う行（保存した結果に、文献番号の修正を加えたもの）
+  const displayLines = new Map(); // ページID → 画面で使う行（保存した結果を、PDF の正しい文字で補ったもの）
   const lacksJapanese = new Map(); // ページID → 日本語の文字を取り出せないか
   let paper = bundle.paper;
   let trialPage = null; // 言語が分からない論文で、日本語かどうかを確かめるために読み取るページ
@@ -44,9 +45,17 @@ export function createOcrQueue({ bundle, pdfDocument, getFileBlob, getPageIndex,
     page.textStatus !== 'has-text' || (lacksJapanese.get(page.id) === true && (page === trialPage || isJapanesePaper()));
   const remaining = () => pages.filter((page) => isTarget(page) && !results.has(page.id));
 
+  /** OCR を待っていて、まだ文字がそろっていないページか（日本語の論文かどうかを確かめている間も含む） */
+  const isPending = (page) =>
+    !isReady ||
+    (!results.has(page.id) &&
+      (isTarget(page) || (lacksJapanese.get(page.id) === true && trialPage !== null && !results.has(trialPage.id))));
+
   async function prepare() {
     try {
-      for (const result of await listOcrResults(paper.id)) results.set(result.pageId, result);
+      for (const result of await listOcrResults(paper.id)) {
+        if (result.format === OCR_FORMAT) results.set(result.pageId, result);
+      }
       for (const page of pages) {
         if (isStopped) return;
         if (page.textStatus === 'has-text') {
@@ -75,9 +84,9 @@ export function createOcrQueue({ bundle, pdfDocument, getFileBlob, getPageIndex,
         const image = await readPage(page);
         if (isStopped) return;
         engine ??= createOcrEngine();
-        const lines = orderLines(preferPdfText(await engine.recognize(image), pdfTexts.get(page.id) ?? []));
+        const lines = orderLines(await engine.recognize(image)); // 読み取ったまま保存する
         const saved = await saveOcrResult({
-          pageId: page.id, paperId: paper.id, engine: OCR_ENGINE, lines, createdAt: new Date().toISOString(),
+          pageId: page.id, paperId: paper.id, engine: OCR_ENGINE, format: OCR_FORMAT, lines, createdAt: new Date().toISOString(),
         });
         results.set(page.id, saved);
         if (!isStopped) onUpdate();
@@ -107,7 +116,34 @@ export function createOcrQueue({ bundle, pdfDocument, getFileBlob, getPageIndex,
 
   function nextPage() {
     const waiting = remaining();
-    return waiting.find((page) => page.orderIndex >= getPageIndex()) ?? waiting[0];
+    const referencePages = findReferencePages(getPageLines());
+    return (
+      waiting.find((page) => page.orderIndex === getPageIndex()) ??
+      waiting.find((page) => referencePages.has(pages.indexOf(page))) ??
+      waiting.find((page) => page.orderIndex >= getPageIndex()) ??
+      waiting[0]
+    );
+  }
+
+  /** ページごとの、読む順に並んだ行。OCR を待っているページは、PDF に残っている文字に isPending を付ける */
+  function getPageLines() {
+    return pages.map((page) => {
+      const { lines } = getState(page);
+      if (lines) return lines.map((line) => ({ ...line, isOcr: !line.isPdfText }));
+      return groupPdfLines(pdfTexts.get(page.id) ?? []).map((line) => ({ ...line, isOcr: false, isPending: isPending(page) }));
+    });
+  }
+
+  /** ページの状態。source：'ocr' なら読み取った文字を使う */
+  function getState(page) {
+    if (isReady && results.has(page.id)) {
+      const lines = getLines(page);
+      const isUseful = page.textStatus === 'has-text' ? hasJapaneseLines(lines) : lines.length > 0;
+      return { status: isUseful ? 'done' : 'empty', lines: isUseful ? lines : null };
+    }
+    if (!isTarget(page)) return { status: 'none', lines: null };
+    if (failure) return { status: 'failed', message: failure, lines: null };
+    return { status: isAllowed ? 'running' : 'paused', remaining: remaining().length, lines: null };
   }
 
   /** ページを、読み取り用の画像にする */
@@ -128,10 +164,11 @@ export function createOcrQueue({ bundle, pdfDocument, getFileBlob, getPageIndex,
     return takeImage(context);
   }
 
-  /** 画面で使う行。保存した結果は変えず、使うときに文献番号を直す */
+  /** 画面で使う行。保存した結果は変えず、使うときに英数字の行と文献番号を PDF の文字で補う */
   function getLines(page) {
     if (!displayLines.has(page.id)) {
-      displayLines.set(page.id, fixCitationNumbers(results.get(page.id).lines, pdfTexts.get(page.id) ?? []));
+      const pdfItems = pdfTexts.get(page.id) ?? [];
+      displayLines.set(page.id, fixCitationNumbers(preferPdfText(results.get(page.id).lines, pdfItems), pdfItems));
     }
     return displayLines.get(page.id);
   }
@@ -139,16 +176,13 @@ export function createOcrQueue({ bundle, pdfDocument, getFileBlob, getPageIndex,
   prepare();
 
   return {
-    /** ページの状態。source：'ocr' なら読み取った文字を使う */
-    getState(page) {
-      if (isReady && results.has(page.id)) {
-        const lines = getLines(page);
-        const isUseful = page.textStatus === 'has-text' ? hasJapaneseLines(lines) : lines.length > 0;
-        return { status: isUseful ? 'done' : 'empty', lines: isUseful ? lines : null };
-      }
-      if (!isTarget(page)) return { status: 'none', lines: null };
-      if (failure) return { status: 'failed', message: failure, lines: null };
-      return { status: isAllowed ? 'running' : 'paused', remaining: remaining().length, lines: null };
+    getState,
+    /**
+     * 論文全体の行（読む順）。文献一覧を探すために使う。
+     * isComplete：読み取りを待っているページがないか
+     */
+    getTextLines() {
+      return { pageLines: getPageLines(), isComplete: isReady && remaining().length === 0 };
     },
     /** 論文の言語が変わったときなど、対象のページを選び直す */
     updatePaper(nextPaper) {
@@ -169,13 +203,23 @@ export function createOcrQueue({ bundle, pdfDocument, getFileBlob, getPageIndex,
   };
 }
 
-/** PDF に記録されている文字と、その中心の位置（ページ正規化座標） */
+/** PDF に記録されている文字と、その位置（x・y は中心。ページ正規化座標） */
 async function readPdfItems(pdfPage) {
   const base = pdfPage.getViewport({ scale: 1 });
   const { items } = await pdfPage.getTextContent();
   return items.filter((item) => item.str).map((item) => {
     const [x, y] = base.convertToViewportPoint(item.transform[4] + item.width / 2, item.transform[5] + item.height / 3);
-    return { text: item.str, x: x / base.width, y: y / base.height };
+    const [left, baseline] = base.convertToViewportPoint(item.transform[4], item.transform[5]);
+    return {
+      text: item.str,
+      x: x / base.width,
+      y: y / base.height,
+      x1: left / base.width,
+      x2: (left + item.width) / base.width,
+      y1: (baseline - item.height) / base.height,
+      y2: (baseline + item.height * 0.2) / base.height,
+      em: item.height / base.width,
+    };
   });
 }
 

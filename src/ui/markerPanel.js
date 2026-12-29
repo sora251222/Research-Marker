@@ -4,11 +4,13 @@
 //   ・右のパネルにマーカー一覧を表示し、選ぶとそのページへ移動してメモを書ける
 //   ・メモは入力をやめて少しすると自動で保存する（保存の成功を確認してから「保存しました」と表示）
 
-import { onViewerEvent, getCurrentPageInfo, goToPageById } from './viewer.js';
+import { onViewerEvent, getCurrentPageInfo, getReferences, goToPageById } from './viewer.js';
+import { initTextSelection, isDraggingText } from './textSelection.js';
 import { confirmAction } from './confirmDialog.js';
 import { openTranslation, closeTranslation } from './translatePanel.js';
 import { isEnglishText } from '../translate/translator.js';
 import { clientRectsToQuads, quadBounds, pointInQuad, compareHighlights } from '../highlights/geometry.js';
+import { findReferences, snapToCitation } from '../citation/references.js';
 import { displayQuote } from '../highlights/quote.js';
 import { DEFAULT_MARKER_COLOR, colorLabel, isValidColor } from '../highlights/colors.js';
 import {
@@ -81,6 +83,10 @@ export function initMarkerPanel() {
   onViewerEvent('paperOpened', handlePaperOpened);
   onViewerEvent('pageRendered', handlePageRendered);
   onViewerEvent('paperClosed', handlePaperClosed);
+  onViewerEvent('textUpdated', () => state.selectedId && renderListKeepingFocus()); // 文献のページを読み終えたら、引用文献を表示する
+
+  // 論文の文字をなぞって選ぶ動き。選び終えたら、色のメニューを出す
+  initTextSelection(elements.display, captureSelection);
 
   // 文字の選択が変わったら、色のメニューを出す／隠す
   let selectionTimer;
@@ -204,6 +210,10 @@ function handlePaperClosed() {
 
 /** 今選ばれている文字が、表示中のページの本文の中なら覚えておき、色のメニューを出す */
 function captureSelection() {
+  if (isDraggingText()) {
+    hideToolbar(); // なぞっている間は、メニューで本文を隠さない
+    return;
+  }
   const selection = window.getSelection();
   if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
     state.pendingSelection = null;
@@ -218,7 +228,7 @@ function captureSelection() {
       ? range.commonAncestorContainer
       : range.commonAncestorContainer.parentElement;
   const textLayer = ancestor?.closest('.textLayer');
-  const text = selection.toString();
+  let text = selection.toString();
 
   if (!textLayer || !elements.display.contains(textLayer) || !text.trim()) {
     state.pendingSelection = null;
@@ -227,7 +237,21 @@ function captureSelection() {
     return;
   }
 
-  state.pendingSelection = { range: range.cloneRange(), text, textLayer };
+  // 端が文献番号の途中なら、番号全体を含める（[19] が「[1」で切れるのを防ぐ）
+  const markRange = range.cloneRange();
+  const { startContainer, startOffset, endContainer, endOffset } = range;
+  if (startContainer.nodeType === Node.TEXT_NODE) {
+    const start = snapToCitation(startContainer.data, startOffset, 'start');
+    markRange.setStart(startContainer, start);
+    text = startContainer.data.slice(start, startOffset) + text;
+  }
+  if (endContainer.nodeType === Node.TEXT_NODE) {
+    const end = snapToCitation(endContainer.data, endOffset, 'end');
+    markRange.setEnd(endContainer, end);
+    text += endContainer.data.slice(endOffset, end);
+  }
+
+  state.pendingSelection = { range: markRange, text, textLayer };
   updateAddButton();
   elements.translateButton.hidden = !isEnglishText(text);
   showToolbarNear(range);
@@ -529,7 +553,33 @@ function createListItem(highlight) {
   deleteButton.setAttribute('aria-label', `${highlight.pageIndex}ページ目のマーカー「${displayQuote(highlight).slice(0, 20)}」を削除`);
 
   item.append(selectButton, deleteButton);
+  if (isSelected) {
+    const references = findReferences(displayQuote(highlight), getReferences());
+    if (references.length > 0) item.append(createReferenceList(references));
+  }
   return item;
+}
+
+/** 選んでいるマーカーの文章に出てくる、引用文献の一覧 */
+function createReferenceList(references) {
+  const box = document.createElement('div');
+  box.className = 'marker-item__references';
+  const title = document.createElement('p');
+  title.textContent = '引用文献';
+  const list = document.createElement('ul');
+  for (const { number, text, isOcr, message } of references) {
+    const row = document.createElement('li');
+    row.textContent = `[${number}] ${text ?? message}`;
+    if (isOcr) {
+      const tag = document.createElement('span');
+      tag.className = 'tag';
+      tag.textContent = 'OCR';
+      row.append(' ', tag);
+    }
+    list.append(row);
+  }
+  box.append(title, list);
+  return box;
 }
 
 async function deleteHighlight(highlightId) {

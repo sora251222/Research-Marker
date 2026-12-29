@@ -2,6 +2,7 @@
 // メモリを節約するため、表示中の1ページだけを描画する。
 
 import { getPaperBundle, getFileBlob } from '../storage/paperRepository.js';
+import { buildReferenceList } from '../citation/references.js';
 import { createOcrQueue } from '../ocr/ocrQueue.js';
 import { createOcrTextLayer } from '../ocr/ocrTextLayer.js';
 import { loadPdfDocument, renderPdfPage, renderTextLayer, describePdfError, destroyPdfDocument } from '../pdf/pdfjs.js';
@@ -10,6 +11,7 @@ import { loadPdfDocument, renderPdfPage, renderTextLayer, describePdfError, dest
 const listeners = {
   paperOpened: [], // (bundle) => void
   pageRendered: [], // ({ page, pageIndex, surface }) => void
+  textUpdated: [], // () => void 論文の文字の読み取りが進んだ（文献一覧が変わることがある）
   paperClosed: [], // () => void
 };
 
@@ -34,11 +36,22 @@ export function getCurrentPageInfo() {
   return { page: viewer.bundle.pages[viewer.pageIndex], pageIndex: viewer.pageIndex, paper: viewer.bundle.paper };
 }
 
+/** 開いている論文の文献一覧（番号 → 文献）。isComplete が false なら、まだ読み取っていないページがある */
+export function getReferences() {
+  if (!viewer.ocr) return { list: new Map(), isComplete: false };
+  if (!viewer.references) {
+    const { pageLines, isComplete } = viewer.ocr.getTextLines();
+    viewer.references = { list: buildReferenceList(pageLines), isComplete };
+  }
+  return viewer.references;
+}
+
 /** 書誌情報を保存したあとに、開いている論文の情報と見出しを新しい内容にする */
 export function updateCurrentPaper(paper) {
   if (!viewer.bundle || viewer.bundle.paper.id !== paper.id) return;
   viewer.bundle = { ...viewer.bundle, paper };
   setHeading(paper.title ?? paper.displayName, !paper.title);
+  viewer.references = null;
   viewer.ocr?.updatePaper(paper); // 日本語の論文だと分かると、OCR の対象になることがある
   updateToolbar();
 }
@@ -68,6 +81,7 @@ const viewer = {
   bundle: null, // { paper, files, pages }
   pdfDocument: null,
   pageIndex: 0,
+  references: null, // 文献一覧（必要になったときに作り、文字の読み取りが進んだら作り直す）
   ocr: null, // 文字を選べないページの読み取り（src/ocr/ocrQueue.js）
   zoomIndex: DEFAULT_ZOOM_INDEX,
   imageUrls: new Map(), // 元ファイルID → 画像の表示用URL
@@ -198,6 +212,8 @@ function isMobileDevice() {
 
 /** 読み取りが進んだとき：表示中のページが終わっていれば、文字を選べるようにする */
 function handleOcrUpdate() {
+  viewer.references = null;
+  emit('textUpdated');
   updateToolbar();
   const surface = elements.display.querySelector('.page-surface');
   const page = viewer.bundle.pages[viewer.pageIndex];
@@ -230,6 +246,7 @@ export function closeViewer() {
   viewer.renderHandle = null;
   viewer.ocr?.stop();
   viewer.ocr = null;
+  viewer.references = null;
   destroyPdfDocument(viewer.pdfDocument);
   viewer.pdfDocument = null;
   viewer.imageUrls.forEach((url) => URL.revokeObjectURL(url));

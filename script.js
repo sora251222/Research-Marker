@@ -5,6 +5,7 @@ import { appState } from './src/state.js';
 import { startRouter } from './src/router.js';
 import { applyViewToPage, moveFocusAfterNavigation } from './src/ui/navigation.js';
 import { initSidebar } from './src/ui/sidebar.js';
+import { initColumnResizers } from './src/ui/columnResizer.js';
 import { initLibrary, loadPapers, renderPaperList } from './src/ui/library.js';
 import { initUploadView, renderStoredTable, updateStorageUsage } from './src/ui/uploadView.js';
 import { initImportPanel } from './src/ui/importPanel.js';
@@ -32,6 +33,7 @@ async function refreshPapers() {
 }
 
 initSidebar();
+initColumnResizers();
 initLibrary();
 initUploadView({ onChanged: refreshPapers });
 initImportPanel({ onSaved: refreshPapers });

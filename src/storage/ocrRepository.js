@@ -1,6 +1,10 @@
 // OCR の結果の読み書き（IndexedDB 版）。読み取ったままの記録なので、書き換えも削除もしない。
+// 記録の形を変えて読み取り直したときも、前の結果を previous に残す。
 
 import { runTransaction, requestToPromise } from './db.js';
+
+/** 記録の形の番号。2：読み取ったままの行だけを保存する（1 は、一部を PDF の文字に置き換えて保存していた） */
+export const OCR_FORMAT = 2;
 
 /** 論文のページごとの OCR の結果を返す */
 export async function listOcrResults(paperId) {
@@ -10,14 +14,15 @@ export async function listOcrResults(paperId) {
 }
 
 /**
- * 1ページ分の結果を保存する。すでにあれば（別のタブで先に終わった場合など）、そちらを残して返す。
+ * 1ページ分の結果を保存する。同じ形の結果がすでにあれば（別のタブで先に終わった場合など）、そちらを残して返す。
  * @param {{pageId: string, paperId: string, engine: string, lines: object[], createdAt: string}} result
  */
 export async function saveOcrResult(result) {
   return runTransaction(['ocrResults'], 'readwrite', async ({ ocrResults }) => {
     const existing = await requestToPromise(ocrResults.get(result.pageId));
-    if (existing) return existing;
-    ocrResults.add(result);
-    return result;
+    if (existing?.format === result.format) return existing;
+    const next = existing ? { ...result, previous: existing } : result;
+    ocrResults.put(next);
+    return next;
   });
 }

@@ -20,6 +20,14 @@ const citation = { text: '山田太郎, 鈴木花子. 糖尿病網膜症の経�
 const base = { paper, pages, highlights, citation, isAppend: false, now: '2026-12-29T12:00:00.000Z' };
 
 describe('buildEvernoteContent', () => {
+  it('引用文献を原文のすぐ下に添え、見つからない番号はその旨を書く', () => {
+    const highlight = { pageId: 'p1', pageIndex: 1, color: 'green', quoteText: '合成音声を評価した[1,2]', textSource: 'pdf-text', memo: 'メモ' };
+    const references = { list: new Map([[1, { text: 'Sample A & B: Title (1992).', isOcr: true }]]), isComplete: true };
+    const { text, html } = buildEvernoteContent({ ...base, highlights: [highlight], references });
+    expect(text).toContain('「合成音声を評価した[1,2]」\n引用文献\n[1] Sample A & B: Title (1992).（OCRで読み取った文献）\n[2] 文献一覧から見つかりませんでした\nメモ：メモ');
+    expect(html).toContain('[1] Sample A &amp; B');
+    expect(buildEvernoteContent({ ...base, highlights: [highlight], references: { list: new Map(), isComplete: true } }).text).not.toContain('引用文献');
+  });
   it('初回は、参考文献・DOI・マーカー・ページ・メモを含み、参考文献と同じ内容は繰り返さない', () => {
     const { text } = buildEvernoteContent(base);
     expect(text.split('\n').slice(0, 2)).toEqual(['糖尿病網膜症の経過', expect.stringMatching(/^\[Research Marker\] 2026\/12\/29/)]);

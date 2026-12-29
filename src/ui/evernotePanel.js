@@ -5,12 +5,14 @@
 // 貼り付けられたかはアプリから分からないため、必ず利用者に答えてもらう。
 // 2回目からは、まだ貼り付けていないマーカーだけを対象にする（二重の転記を防ぐ）。
 
-import { onViewerEvent } from './viewer.js';
+import { onViewerEvent, getReferences } from './viewer.js';
 import { flushMemo, onMarkersChanged } from './markerPanel.js';
 import { getCitationSettings } from './bibliographyPanel.js';
 import { getPaperBundle } from '../storage/paperRepository.js';
 import { listHighlights, markEvernoteExported, restoreEvernoteExported } from '../storage/highlightRepository.js';
 import { compareHighlights } from '../highlights/geometry.js';
+import { displayQuote } from '../highlights/quote.js';
+import { findReferences } from '../citation/references.js';
 import { formatVancouver } from '../citation/vancouver.js';
 import { buildEvernoteContent, readNoteLink } from '../evernote/format.js';
 import { readPreference, writePreference } from '../utils/preferences.js';
@@ -61,6 +63,10 @@ export function initEvernotePanel() {
   onViewerEvent('paperOpened', (bundle) => changePaper(bundle.paper.id));
   onViewerEvent('paperClosed', () => changePaper(null));
   onMarkersChanged(refreshBadge);
+  // 文献のページを読み終えたら、確認中の内容に引用文献を加える
+  onViewerEvent('textUpdated', () => {
+    if (elements.dialog.open && !elements.steps.copy.hidden && !isBusy) renderPreview();
+  });
 
   elements.openButton.addEventListener('click', openDialog);
   elements.close.addEventListener('click', () => elements.dialog.close());
@@ -179,6 +185,7 @@ async function prepareContent(id) {
         pages: state.pages,
         highlights: targets,
         citation: formatVancouver(state.paper, getCitationSettings()),
+        references: getReferences(),
         isAppend: !state.isFirst && !includeAll,
         now: copiedAt,
       })
@@ -189,7 +196,7 @@ async function prepareContent(id) {
 async function renderPreview() {
   const id = paperId;
   try {
-    const { state, content } = await prepareContent(id);
+    const { state, targets, content } = await prepareContent(id);
     if (id !== paperId) return;
     const { highlights, unsent, changed } = state;
     elements.rangeNewLabel.textContent = `新しいマーカーだけ（${unsent.length}件）`;
@@ -202,6 +209,16 @@ async function renderPreview() {
     if (changed.length > 0 && !elements.rangeAll.checked) {
       notes.push(`貼り付けたあとにメモを変えたマーカーが${changed.length}件あります。含めるには「全部」を選んでください。`);
     }
+    // まだ読み取っていない引用文献があれば、番号を示して待ってもらう。読み終わると、この画面が自動で新しくなる
+    const references = getReferences();
+    const missing = references.isComplete ? [] : targets
+      .flatMap((highlight) => findReferences(displayQuote(highlight), references))
+      .filter(({ text }) => text === null);
+    if (missing.length > 0) {
+      const numbers = [...new Set(missing.map(({ number }) => `[${number}]`))].join('');
+      notes.push(`引用文献 ${numbers} を、まだ読み取っていません。この画面を開いたまま待つと、読み取ったあとに自動で入ります。`);
+    }
+    renderCopyLabel(missing.length > 0);
     elements.note.textContent = notes.join('');
     elements.note.hidden = notes.length === 0;
 
@@ -340,7 +357,7 @@ function renderTarget() {
   elements.linkInput.value = link ?? '';
   elements.target.textContent = link ? '設定済み（コピーすると、そのノートを開きます）' : '未設定（ノートは自分で開きます）';
   elements.linkEdit.textContent = link ? '変更' : '設定する';
-  elements.copy.textContent = link ? 'コピーしてノートを開く' : 'コピーする';
+  renderCopyLabel();
   elements.openNote.hidden = !link;
   if (!link) {
     elements.openNote.removeAttribute('href');
@@ -349,6 +366,11 @@ function renderTarget() {
   elements.openNote.href = link;
   // Web版は別のタブで開く。アプリのリンク（evernote:）は、空のタブが残らないように同じ画面から呼び出す
   elements.openNote.target = link.startsWith('https:') ? '_blank' : '';
+}
+
+function renderCopyLabel(isWaitingReferences = false) {
+  const label = getNoteLink() ? 'コピーしてノートを開く' : 'コピーする';
+  elements.copy.textContent = isWaitingReferences ? `引用文献を待たずに${label}` : label;
 }
 
 // ---------- 状態メッセージ ----------

@@ -346,6 +346,67 @@ try {
   d.getElementById('confirm-ok').click();
   await waitFor(() => d.querySelectorAll('#marker-list .marker-item').length === 2);
 
+  // ---- なぞって選ぶ動き（行のすき間・余白に触れても、離れた文章まで選ばれない） ----
+  {
+    const view = d.defaultView;
+    const spans = [...d.querySelectorAll('.textLayer span')].filter((s) => s.textContent.trim().length > 8);
+    const boxOf = (s) => s.getBoundingClientRect();
+    const start = spans.find((s) => spans.some((o) => Math.abs(boxOf(o).left - boxOf(s).left) < 3 && boxOf(o).top > boxOf(s).bottom && boxOf(o).top - boxOf(s).bottom < boxOf(s).height * 1.5));
+    const a = boxOf(start);
+    const mouse = (type, x, y, extra = {}) => (d.elementFromPoint(x, y) ?? d.getElementById('document-display'))
+      .dispatchEvent(new view.MouseEvent(type, { bubbles: true, cancelable: true, view, clientX: x, clientY: y, button: 0, buttons: type === 'mouseup' ? 0 : 1, detail: 1, ...extra }));
+    const drag = async (x, y) => {
+      mouse('mousedown', a.left + 1, (a.top + a.bottom) / 2);
+      mouse('mousemove', (a.left + x) / 2, (a.top + y) / 2);
+      mouse('mousemove', x, y);
+      const menuWhileDragging = !d.getElementById('selection-toolbar').hidden;
+      mouse('mouseup', x, y);
+      await wait(200);
+      return { text: view.getSelection().toString().trim(), menuWhileDragging };
+    };
+    d.getElementById('document-display').scrollTop = 0;
+    const inLine = await drag(a.right - 1, (a.top + a.bottom) / 2);
+    check('なぞる：1行だけを選べる。途中ではメニューを出さず、終わると出す', start.textContent.startsWith(inLine.text.slice(0, 8)) && inLine.text.length <= start.textContent.length && !inLine.menuWhileDragging && !d.getElementById('selection-toolbar').hidden, JSON.stringify(inLine));
+    const inGap = await drag(a.right - 1, a.bottom + 1);
+    check('なぞる：行のすき間で終わっても、広がらない', inGap.text.length > 0 && inGap.text.length <= start.textContent.length * 2.5, String(inGap.text.length));
+    const before = view.getSelection().toString();
+    const rightClick = new view.MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 2, buttons: 2, clientX: a.left + 20, clientY: a.bottom + 1 });
+    d.querySelector('.textLayer').dispatchEvent(rightClick);
+    check('右クリック：選んだ範囲を変えない', rightClick.defaultPrevented && view.getSelection().toString() === before && before.length > 0);
+    mouse('mousedown', a.left + 5, (a.top + a.bottom) / 2);
+    mouse('mouseup', a.left + 5, (a.top + a.bottom) / 2);
+    await wait(200);
+    check('クリックだけなら、選択を外す', view.getSelection().isCollapsed && d.getElementById('selection-toolbar').hidden);
+  }
+
+  // ---- 列の幅の調整 ----
+  {
+    const view = d.defaultView;
+    const widthOf = (selector) => d.querySelector(selector).getBoundingClientRect().width;
+    const pointer = (target, type, x) => target.dispatchEvent(new view.PointerEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: 300 }));
+    const move = async (id, dx) => {
+      const handle = d.getElementById(id);
+      const x = handle.getBoundingClientRect().left + 5;
+      pointer(handle, 'pointerdown', x);
+      pointer(d, 'pointermove', x + dx);
+      pointer(d, 'pointerup', x + dx);
+      await wait(400);
+    };
+    const saved = (name) => JSON.parse(localStorage.getItem('research-marker:' + name));
+    const [sidebar, panel, paper] = ['.sidebar', '.side-panel', '#document-display'].map(widthOf);
+    await move('sidebar-resizer', -40);
+    await move('panel-resizer', 60);
+    check('幅の調整：左のメニューと右の欄を狭めると、論文が広がり、幅を記憶する', near(widthOf('.sidebar'), sidebar - 40, 1) && near(widthOf('.side-panel'), panel - 60, 1) && near(widthOf('#document-display'), paper + 100, 2) && near(saved('sidebarWidth'), sidebar - 40, 1) && near(saved('panelWidth'), panel - 60, 1), [sidebar, widthOf('.sidebar'), panel, widthOf('.side-panel'), paper, widthOf('#document-display')].join());
+    await move('panel-resizer', -3000);
+    check('幅の調整：広げすぎても、論文の表示が残る', widthOf('.document-area') >= 270, String(widthOf('.document-area')));
+    d.getElementById('sidebar-resizer').dispatchEvent(new view.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+    await wait(400);
+    check('幅の調整：矢印キーでも動かせる', near(widthOf('.sidebar'), sidebar - 24, 1), String(widthOf('.sidebar')));
+    for (const id of ['sidebar-resizer', 'panel-resizer']) d.getElementById(id).dispatchEvent(new view.MouseEvent('dblclick', { bubbles: true }));
+    await wait(500);
+    check('幅の調整：ダブルクリックで元の幅に戻る', near(widthOf('.sidebar'), sidebar, 1) && near(widthOf('.side-panel'), panel, 1));
+  }
+
   // ---- 削除 ----
   const deleteButton = [...d.querySelectorAll('#marker-list .marker-item')][1].querySelector('.marker-item__delete');
   deleteButton.click();

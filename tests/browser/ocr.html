@@ -152,6 +152,29 @@ try {
   stored = await readNew();
   check('修正：読み取ったままに戻せる', !stored.quoteCorrected && input.value === original && d.getElementById('quote-reset').hidden);
 
+  // ---- 引用文献（この PDF には文献一覧がないので、番号を書き足して案内を確かめる） ----
+  await edit('対象とした[19]');
+  const references = d.querySelector('.marker-item__references')?.textContent ?? '';
+  check('引用文献：一覧にない番号は、推測せず見つからないと表示', references.includes('[19] 文献一覧から見つかりませんでした'), references);
+  d.getElementById('quote-reset').click();
+  await wait(400);
+  check('引用文献：番号がなければ欄を出さない', !d.querySelector('.marker-item__references'));
+
+  // ---- 前の形の記録は、残したまま読み取り直す ----
+  await new Promise((resolve) => {
+    const request = indexedDB.open('research-marker-local');
+    request.onsuccess = () => {
+      const transaction = request.result.transaction('ocrResults', 'readwrite');
+      const store = transaction.objectStore('ocrResults');
+      store.getAll().onsuccess = (event) => event.target.result.forEach(({ format, ...old }) => store.put({ ...old, engine: '前の形' }));
+      transaction.oncomplete = () => { request.result.close(); resolve(); };
+    };
+  });
+  await openPaper(pc, 'スキャンのOCRテスト');
+  await waitFor(layer, 30000);
+  const renewed = await readStore('ocrResults');
+  check('前の形の記録：読み取り直し、前の結果も残す', renewed.length === 1 && renewed[0].format === 2 && renewed[0].previous?.engine === '前の形');
+
   // ---- 開き直し ----
   const saved = await readStore('ocrResults');
   await openPaper(pc, 'スキャンのOCRテスト');

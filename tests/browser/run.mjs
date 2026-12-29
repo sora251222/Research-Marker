@@ -124,7 +124,7 @@ try {
     const text = result.value ?? '';
     const lines = text.split('\n');
     const passed = lines.filter((line) => line.startsWith('OK')).length;
-    const problems = lines.filter((line) => line.startsWith('NG'));
+    const problems = lines.filter((line) => /^(NG|EXCEPTION)/.test(line)); // 途中で例外が起きて残りが実行されなかった場合も失敗にする
     const finished = /DONE\s*$/.test(text);
     const ok = finished && passed > 0 && problems.length === 0;
     if (!ok) failed = true;

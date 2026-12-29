@@ -27,6 +27,9 @@ describe('PDF に記録された文字を優先する', () => {
   it('英数字の行は PDF の文字に置き換える', () => {
     expect(preferPdfText([line('p-va1ue 0.0014', 0.1, 0.1, 0.4)], [{ text: 'p-value 0.0014', ...box }])[0].text).toBe('p-value 0.0014');
   });
+  it('PDF の文字から全角の読点が抜けていれば、OCR の文章を使う', () => {
+    expect(preferPdfText([line('Psychology，34，pp.615', 0.1, 0.1, 0.4)], [{ text: 'Psychology 34 pp.615', ...box }])[0].text).toBe('Psychology，34，pp.615');
+  });
   it('日本語を含む行と、文字数が合わない行は変えない', () => {
     expect(preferPdfText([line('平均は3.5点', 0.1, 0.1, 0.4)], [{ text: '3.5', ...box }])[0].text).toBe('平均は3.5点');
     expect(preferPdfText([line('Table 1 Results', 0.1, 0.1, 0.4)], [{ text: '1', ...box }])[0].text).toBe('Table 1 Results');

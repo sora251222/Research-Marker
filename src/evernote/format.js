@@ -2,6 +2,7 @@
 // 書式付き（HTML）と通常の文字の両方を作る。どちらが使われるかは、貼り付け先が決める。
 
 import { MARKER_COLORS, colorLabel } from '../highlights/colors.js';
+import { findReferences } from '../citation/references.js';
 import { displayQuote } from '../highlights/quote.js';
 import { formatDateTime } from '../utils/format.js';
 import { joinWrappedLines } from '../utils/japanese.js';
@@ -15,11 +16,12 @@ const MISSING = '未入力'; // 書誌情報がないときの表示（推測で
  * @param {object[]} options.pages 論文のページ（掲載ページを調べるため）
  * @param {object[]} options.highlights コピーするマーカー（並べたい順）
  * @param {{text: string, missing: string[], canCopy: boolean}} options.citation formatVancouver の結果
+ * @param {{list: Map, isComplete: boolean}} [options.references] 論文の文献一覧（引用文献を添えるため）
  * @param {boolean} options.isAppend 2回目以降の追記か（true なら、論文名とマーカーだけにする）
  * @param {string} options.now 追記日時（ISO形式）
  * @returns {{html: string, text: string}}
  */
-export function buildEvernoteContent({ paper, pages, highlights, citation, isAppend, now }) {
+export function buildEvernoteContent({ paper, pages, highlights, citation, references, isAppend, now }) {
   const title = paper.title ?? `${paper.displayName}（タイトル未入力）`;
   // 参考文献が完成していれば、同じ内容の著者・発行年・誌名は繰り返さない
   const bibliography = citation.canCopy
@@ -37,6 +39,8 @@ export function buildEvernoteContent({ paper, pages, highlights, citation, isApp
     place: describePlace(highlight, pagesById.get(highlight.pageId)),
     quote: joinWrappedLines(displayQuote(highlight)),
     memo: highlight.memo ?? '',
+    // 文献一覧がない論文では、[3,5] のような数値の範囲を文献と間違えないよう、何も添えない
+    cited: references?.list.size > 0 ? findReferences(displayQuote(highlight), references).map(describeReference) : [],
   }));
 
   const heading = `[Research Marker] ${formatDateTime(now)}${isAppend ? '（追記）' : ''}`;
@@ -47,9 +51,10 @@ export function buildEvernoteContent({ paper, pages, highlights, citation, isApp
     heading,
     ...details.map(([label, value]) => `${label}：${value}`),
     ...(markers.length > 0 ? ['', markerHeading] : []),
-    ...markers.flatMap(({ place, quote, memo }, index) => [
+    ...markers.flatMap(({ place, quote, memo, cited }, index) => [
       `${index + 1}. ■${place}`,
       `「${quote}」`,
+      ...(cited.length > 0 ? ['引用文献', ...cited] : []),
       ...(memo ? [`メモ：${memo}`] : []),
       '',
     ]),
@@ -63,15 +68,21 @@ export function buildEvernoteContent({ paper, pages, highlights, citation, isApp
     ...details.map(([label, value]) => `<div>${label}：${escapeHtml(value)}</div>`),
     ...(markers.length > 0 ? [`<div><br></div><div><b>${markerHeading}</b></div>`] : []),
     ...markers.map(
-      ({ signColor, place, quote, memo }, index) =>
+      ({ signColor, place, quote, memo, cited }, index) =>
         `<div>${index + 1}. <span style="color:${signColor}">■</span>${escapeHtml(place)}</div>` +
         `<blockquote>「${escapeHtml(quote)}」</blockquote>` +
+        (cited.length > 0 ? `<div><b>引用文献</b></div>${cited.map((line) => `<div>${escapeHtml(line)}</div>`).join('')}` : '') +
         (memo ? `<div><b>メモ：</b>${escapeHtml(memo)}</div>` : '') +
         '<div><br></div>'
     ),
   ].join('');
 
   return { html: `${html}<div><br></div>`, text: `${text}\n\n` };
+}
+
+/** 引用文献の1行。論文に書かれているとおりに写し、OCR で読み取ったものには印を付ける */
+function describeReference({ number, text, isOcr, message }) {
+  return `[${number}] ${text ?? message}${isOcr ? '（OCRで読み取った文献）' : ''}`;
 }
 
 /** マーカーの色・場所・出どころを1行で表す */

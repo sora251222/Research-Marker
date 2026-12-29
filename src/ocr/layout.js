@@ -1,7 +1,7 @@
 // OCR の結果を整える（画面に依存しない純粋な関数）
 
 import { compactForMatch, japaneseRatio } from '../utils/japanese.js';
-import { quadBounds } from '../highlights/geometry.js';
+import { quadBounds, rectToQuad } from '../highlights/geometry.js';
 
 /**
  * 行を読む順番に並べる。文字をなぞって選ぶとき、左右の段が混ざらないようにするため。
@@ -61,6 +61,27 @@ function sortRows(boxes) {
 }
 
 /**
+ * PDF に記録されている文字の部品を、行にまとめて読む順に並べる。
+ * @param {Array<{text: string, x1: number, x2: number, y1: number, y2: number, em: number}>} pdfItems em：文字の大きさ（横幅の単位）
+ */
+export function groupPdfLines(pdfItems) {
+  const groups = [];
+  for (const item of pdfItems) {
+    const group = groups.at(-1);
+    const isSameRow = group && Math.abs(middle(item) - middle(group)) < (group.y2 - group.y1) * 0.6;
+    const gap = group ? item.x1 - group.x2 : 0;
+    if (isSameRow && gap > -group.em && gap < group.em * 2) {
+      if (gap > group.em * 0.15 && !/\s$/.test(group.text) && !/^\s/.test(item.text)) group.text += ' ';
+      group.text += item.text;
+      group.x2 = Math.max(group.x2, item.x2);
+    } else if (item.text.trim()) {
+      groups.push({ ...item });
+    }
+  }
+  return orderLines(groups.map((group) => ({ text: group.text.trim(), quad: rectToQuad(group) })));
+}
+
+/**
  * 日本語を含まない行は、PDF に記録されている文字があればそちらを使う（数値や英文の読み間違いを防ぐ）。
  * @param {Array<{text: string, quad: number[][]}>} lines
  * @param {Array<{text: string, x: number, y: number}>} pdfItems PDF の文字と、その中心の位置（ページ正規化座標）
@@ -74,9 +95,15 @@ export function preferPdfText(lines, pdfItems) {
       .map((item) => item.text)
       .join('')
       .trim();
+    // 全角の読点だけが図形になっていると、PDF の文字からは抜けている。その場合は OCR の文章を使う
+    if (countPunctuation(text) < countPunctuation(line.text)) return line;
     const ratio = compactForMatch(text).length / Math.max(1, compactForMatch(line.text).length);
     return ratio >= 0.8 && ratio <= 1.25 ? { ...line, text, isPdfText: true } : line;
   });
+}
+
+function countPunctuation(text) {
+  return text.normalize('NFKC').match(/[,;:、]/g)?.length ?? 0;
 }
 
 const CITATION = /^(\[\d+([,\-–]\d+)*\])+$/; // [3]、[5,6]、[1][2] など

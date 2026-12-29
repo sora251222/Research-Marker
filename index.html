@@ -138,6 +138,10 @@
       </div>
     </header>
 
+    <!-- 左のメニューの幅を変えるつまみ（動きは src/ui/columnResizer.js） -->
+    <div id="sidebar-resizer" class="column-resizer" role="separator" tabindex="0" aria-orientation="vertical"
+      aria-label="左のメニューの幅" title="ドラッグで幅を変えられます（ダブルクリックで元の幅）"></div>
+
     <!-- メインの列：画面の中身とフッター -->
     <div class="main-column">
       <main>
@@ -379,6 +383,10 @@
                 </div>
               </section>
             </section>
+
+            <!-- 右のパネルの幅を変えるつまみ -->
+            <div id="panel-resizer" class="column-resizer" role="separator" tabindex="0" aria-orientation="vertical"
+              aria-label="論文の情報欄の幅" title="ドラッグで幅を変えられます（ダブルクリックで元の幅）"></div>
 
             <!-- 右側：パネル（書誌情報・マーカー・メモ・参考文献） -->
             <!-- details / summary：見出しを押すと中身を開閉できる HTML の部品 -->
