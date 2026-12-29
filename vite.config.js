@@ -11,7 +11,7 @@
 
 import { defineConfig } from 'vite';
 
-// 各APIの利用条件（CLAUDE.md 第9章）：大量取得をしない、1件ずつ問い合わせる
+// 各APIの利用条件（docs/spec.md 第9章）：大量取得をしない、1件ずつ問い合わせる
 const USER_AGENT = 'ResearchMarker/0.1 (personal non-commercial research tool)';
 
 function relay(prefix, target) {

@@ -3,7 +3,7 @@
 
 const MB = 1024 * 1024;
 
-/** 取り込みの上限（CLAUDE.md 第7章） */
+/** 取り込みの上限（docs/spec.md 第7章） */
 export const LIMITS = {
   pdfMaxBytes: 30 * MB, // PDF 1ファイル
   imageMaxBytes: 20 * MB, // 画像 1枚

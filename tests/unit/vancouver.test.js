@@ -1,5 +1,5 @@
 // バンクーバー方式の参考文献のテスト
-// 例文は NLM の Citing Medicine / ICMJE のサンプルと、CLAUDE.md 第10章の国内形式の例による
+// 例文は NLM の Citing Medicine / ICMJE のサンプルと、docs/spec.md 第10章の国内形式の例による
 import { describe, it, expect } from 'vitest';
 import {
   formatVancouver,

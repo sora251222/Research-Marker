@@ -46,8 +46,9 @@ Claude Code に頼むときは、`/update 変えたいこと` で1〜3を、`/pu
 | データの保存 | `src/storage/` |
 | 複数の機能で使う小さな処理 | `src/utils/` |
 | 自動テスト | `tests/unit/`（関数）、`tests/browser/`（ブラウザ） |
-
-新しい機能は `src/` に機能名のフォルダを作って入れます。最上位にはファイルを増やしません。
+| 補助スクリプト | `scripts/` |
+| 自動公開の設定 | `.github/workflows/` |
+| Claude Code のルール・手順 | `.claude/rules/`、`.claude/skills/` |
 
 ## 変えると保存済みの論文が見えなくなるもの
 
@@ -57,5 +58,7 @@ Claude Code に頼むときは、`/update 変えたいこと` で1〜3を、`/pu
 
 ## 資料
 
-- [CLAUDE.md](CLAUDE.md)：開発ルールと今後の仕様
+- [CLAUDE.md](CLAUDE.md)：全体の基本方針と、常に守ること
+- [.claude/rules/](.claude/rules/)：セキュリティ・データ保護、コードとテストの決まり
+- [docs/spec.md](docs/spec.md)：各機能の仕様、無料枠、開発フェーズ
 - [docs/architecture.md](docs/architecture.md)：仕組みと設計の理由

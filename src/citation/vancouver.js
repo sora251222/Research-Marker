@@ -9,7 +9,7 @@
 //   ・書誌情報を推測で作らない（ない項目は「不足」として知らせる）
 //   ・入力された著者名・タイトル・略誌名の表記は変えない（ローマ字化・翻訳・略称化をしない）
 
-/** 参考文献の設定の既定値（CLAUDE.md 第10章） */
+/** 参考文献の設定の既定値（docs/spec.md 第10章） */
 export const DEFAULT_CITATION_SETTINGS = {
   style: 'auto', // 'auto'：日本語論文は国内形式、英語論文はNLM形式 ／ 'domestic' ／ 'nlm'
   etAl: 'et al.', // 著者が7名以上のときの表記：'et al.'／'ほか'／'他'

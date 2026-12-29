@@ -2,7 +2,7 @@
 //   1. PDF の文書情報と1〜2ページ目の文字から DOI を探す
 //   2. DOI があれば JaLC／Crossref（＋PubMed）から取得し、PDF のタイトルと一致するか確かめる
 //   3. DOI がなければ、1ページ目の大きな文字（タイトルの候補）で J-STAGE／Crossref を検索し、候補を返す
-// 自動で反映してよいのは「DOI から取得し、タイトルが PDF と一致した」場合だけ（CLAUDE.md 第9章）。
+// 自動で反映してよいのは「DOI から取得し、タイトルが PDF と一致した」場合だけ（docs/spec.md 第9章）。
 
 import { getPaperBundle, getFileBlob, updatePaperBibliography, recordLookupResult } from '../storage/paperRepository.js';
 import { loadPdfDocument, destroyPdfDocument } from '../pdf/pdfjs.js';
