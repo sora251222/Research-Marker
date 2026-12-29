@@ -10,6 +10,7 @@ import { initUploadView, renderStoredTable, updateStorageUsage } from './src/ui/
 import { initImportPanel } from './src/ui/importPanel.js';
 import { initViewer, showPaperInViewer, closeViewer } from './src/ui/viewer.js';
 import { initMarkerPanel } from './src/ui/markerPanel.js';
+import { initTranslatePanel } from './src/ui/translatePanel.js';
 import { initBibliographyPanel } from './src/ui/bibliographyPanel.js';
 import { initEvernotePanel } from './src/ui/evernotePanel.js';
 
@@ -36,6 +37,7 @@ initUploadView({ onChanged: refreshPapers });
 initImportPanel({ onSaved: refreshPapers });
 initViewer();
 initMarkerPanel();
+initTranslatePanel();
 initBibliographyPanel({ onChanged: refreshPapers });
 initEvernotePanel();
 refreshPapers();

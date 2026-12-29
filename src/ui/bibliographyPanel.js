@@ -2,7 +2,7 @@
 // 書誌情報は推測で埋めない。入力されていない項目は「未入力」と表示し、参考文献では「不足」として知らせる。
 
 import { onViewerEvent, updateCurrentPaper } from './viewer.js';
-import { formatVancouver, formatPages, resolveStyle, DEFAULT_CITATION_SETTINGS, ET_AL_OPTIONS } from '../citation/vancouver.js';
+import { formatVancouver, formatPages, resolveStyle, resolveLanguage, DEFAULT_CITATION_SETTINGS, ET_AL_OPTIONS } from '../citation/vancouver.js';
 import { updatePaperBibliography, PaperConflictError } from '../storage/paperRepository.js';
 import { describeStorageError } from '../storage/db.js';
 import { readPreference, writePreference } from '../utils/preferences.js';
@@ -21,7 +21,7 @@ import { lookupByDoi, LookupError, METADATA_LOOKUP_AVAILABLE, LOOKUP_UNAVAILABLE
 import { recordLookupResult } from '../storage/paperRepository.js';
 
 // 取得元の表示名
-const SOURCE_LABELS = { manual: '手入力', PDF: 'PDF', JaLC: 'JaLC', Crossref: 'Crossref', PubMed: 'PubMed' };
+const SOURCE_LABELS = { manual: '手入力', PDF: 'PDF', title: 'タイトルから判定', JaLC: 'JaLC', Crossref: 'Crossref', PubMed: 'PubMed' };
 
 let elements;
 let onChangedCallback = async () => {};
@@ -147,6 +147,7 @@ function renderAll() {
 function renderBibliography() {
   const paper = currentPaper ?? {};
   const pagesText = formatPages(paper, false);
+  const language = resolveLanguage(paper);
   const rows = [
     ['タイトル', paper.title],
     ['著者', (paper.authors ?? []).join('、')],
@@ -156,7 +157,7 @@ function renderBibliography() {
     ['巻・号', [paper.volume ? `${paper.volume}巻` : '', paper.issue ? `${paper.issue}号` : ''].filter(Boolean).join(' ')],
     ['ページ', pagesText],
     ['DOI', paper.doi],
-    ['言語', currentPaper ? (paper.language === 'en' ? '英語' : '日本語') : ''],
+    ['言語', { ja: '日本語', en: '英語' }[language.value]],
   ];
 
   // 表示の行と、取得元を調べる項目の対応
@@ -164,7 +165,8 @@ function renderBibliography() {
     タイトル: ['title'], 著者: ['authors'], 発行年: ['year'], 雑誌名: ['journal'], 略誌名: ['journalAbbr'],
     '巻・号': ['volume', 'issue'], ページ: ['pageStart', 'pageEnd', 'articleNumber'], DOI: ['doi'], 言語: ['language'],
   };
-  const fieldSources = currentPaper?.fieldSources ?? {};
+  const fieldSources = { ...(currentPaper?.fieldSources ?? {}) };
+  if (language.isGuessed) fieldSources.language = { source: 'title' };
 
   elements.list.replaceChildren(
     ...rows.map(([label, value]) => {
@@ -182,7 +184,7 @@ function renderBibliography() {
         const tag = document.createElement('span');
         tag.className = 'source-tag';
         tag.textContent = SOURCE_LABELS[source.source] ?? source.source;
-        tag.title = `${SOURCE_LABELS[source.source] ?? source.source}（${formatDateTime(source.at)}）`;
+        tag.title = tag.textContent + (source.at ? `（${formatDateTime(source.at)}）` : '');
         detail.append(' ', tag);
       }
       row.append(term, detail);
@@ -567,7 +569,7 @@ function setLookupStatus(text, isError = false) {
 
 function openForm() {
   if (!currentPaper) return;
-  elements.language.value = currentPaper.language === 'en' ? 'en' : 'ja';
+  elements.language.value = resolveLanguage(currentPaper).value ?? '';
   for (const [id, field] of Object.entries(TEXT_FIELDS)) {
     document.getElementById(id).value = currentPaper[field] ?? '';
   }

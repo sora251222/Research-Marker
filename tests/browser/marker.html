@@ -349,6 +349,73 @@ try {
   check('スマホ：色のメニューが画面内に収まる', !sd.getElementById('selection-toolbar').hidden && stb.left >= 0 && stb.right <= 375, `${stb.left}-${stb.right}`);
   check('スマホ：横スクロールなし', sd.documentElement.scrollWidth <= sd.documentElement.clientWidth);
 
+  // ---- 選んで訳す（翻訳そのものは、決まった答えを返す代わりの部品で確かめる） ----
+  d = pc.contentDocument;
+  const w = pc.contentWindow;
+  const asked = [];
+  const progress = [];
+  let answer = async () => '固形臓器の移植';
+  Object.defineProperty(w, 'Translator', { configurable: true, value: {
+    availability: async () => 'available',
+    create: async ({ monitor }) => { monitor({ addEventListener: (_, notify) => { notify({ loaded: 0.4 }); progress.push(d.getElementById('translate-status').textContent); notify({ loaded: 1 }); progress.push(d.getElementById('translate-status').textContent); } }); return { translate: async (text) => { asked.push(text); return answer(); } }; },
+  } });
+  const menu = d.getElementById('selection-toolbar'); // 途中で再読み込みしたので取り直す
+  const translateButton = d.getElementById('selection-translate');
+  const panel = d.getElementById('translate-panel');
+  await openPaper(pc, '網膜症マーカーテスト');
+  await waitFor(() => textSpans(d).length > 10);
+  selectSpanRange(pc, 0, 2);
+  await waitFor(() => !menu.hidden);
+  check('訳す：日本語を選んだときは出さない', !menu.hidden && translateButton.hidden);
+
+  w.location.hash = '#/upload';
+  await wait(200);
+  await importFile(pc, '../metadata/en-doi.pdf', 'English paper');
+  await openPaper(pc, 'English paper');
+  check('言語：英語のタイトルから「英語」と判定する', d.getElementById('bibliography').textContent.includes('英語') && d.getElementById('bibliography').textContent.includes('タイトルから判定'));
+  const selectEnglish = async () => {
+    w.getSelection().removeAllRanges();
+    await wait(200);
+    const range = selectText(pc, 'Solid-organ transplantation');
+    await waitFor(() => !menu.hidden);
+    return range;
+  };
+  await selectEnglish();
+  check('訳す：英文を選ぶとボタンが出る', !menu.hidden && !translateButton.hidden);
+  translateButton.click();
+  await waitFor(() => d.getElementById('translate-result').textContent);
+  check('訳す：訳と「機械翻訳」の表示が出る', d.getElementById('translate-result').textContent === '固形臓器の移植' && panel.textContent.includes('機械翻訳') && asked[0] === 'Solid-organ transplantation', asked[0]);
+  check('訳す：初回の準備の進み具合を表示する', progress[0]?.includes('40%') && progress[1]?.includes('仕上げ'), JSON.stringify(progress));
+  const pr = panel.getBoundingClientRect();
+  check('訳す：枠が画面の中に収まる', pr.left >= 0 && pr.top >= 0 && pr.right <= w.innerWidth && pr.bottom <= w.innerHeight, JSON.stringify(pr));
+  const savedBefore = (await readHighlights()).length;
+  d.getElementById('translate-close').click();
+  check('訳す：閉じるだけなら何も保存しない', panel.hidden && (await readHighlights()).length === savedBefore);
+
+  await selectEnglish();
+  translateButton.click();
+  await waitFor(() => !d.getElementById('translate-save').disabled);
+  d.getElementById('translate-save').click();
+  await waitFor(() => panel.hidden);
+  const translated = (await readHighlights()).find((h) => h.quoteText === 'Solid-organ transplantation');
+  check('訳す：メモに残すと、原文はそのまま・訳はメモに入る', translated?.memo === '【機械翻訳】固形臓器の移植' && d.getElementById('memo-input').value === translated.memo, translated?.memo);
+
+  let finish;
+  answer = () => new Promise((resolve) => { finish = resolve; });
+  await selectEnglish();
+  translateButton.click();
+  await waitFor(() => finish);
+  d.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape' }));
+  finish('遅れて届いた訳');
+  await wait(200);
+  check('訳す：途中で閉じたら、遅れて届いた訳を出さない', panel.hidden && d.getElementById('translate-result').textContent === '');
+
+  answer = async () => { throw new Error('テスト用の失敗'); };
+  await selectEnglish();
+  translateButton.click();
+  await waitFor(() => d.getElementById('translate-status').classList.contains('is-error'));
+  check('訳す：失敗したら理由を表示し、保存できないようにする', d.getElementById('translate-status').textContent.includes('翻訳できませんでした') && d.getElementById('translate-save').disabled);
+
   check('JavaScript エラーなし', errors.length === 0, errors.join(' | '));
 } catch (e) {
   out.push('EXCEPTION ' + e.message + '\n' + e.stack);

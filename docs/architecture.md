@@ -127,6 +127,8 @@ papers（論文・書誌情報）
 - ページの重なり順（下から）：canvas → マーカー（SVG）→ テキストレイヤー。
 - メモは、入力をやめて0.8秒後に自動保存する。別のマーカーを選ぶ前にも保存する。
 
+- 「訳す」（`src/ui/translatePanel.js`、`src/translate/translator.js`）は、行末で分かれた単語を戻してから、ブラウザ内蔵の Translator API に渡す。途中で閉じたら、遅れて届いた訳は捨てる。
+
 ### 5-4. 書誌情報の自動取得（`src/metadata/`）
 
 ```
@@ -149,6 +151,7 @@ PDF の文書情報・1〜2ページ目の文字
 
 - バンクーバー方式。区切りは半角。`著者. タイトル. 略誌名. 発行年;巻(号):ページ.`
 - 国内形式（日本語論文の既定）と NLM 形式（英語論文の既定）。日本語論文を NLM 形式にすると `[英訳タイトル]` と末尾に `Japanese.` を付ける。
+- 言語が未設定なら、タイトルの文字から判定して書式を選ぶ（`resolveLanguage`）。判定した結果は保存しない。
 - 著者7名以上は最初の6名＋`et al.`（`ほか`・`他` も選べる）。ページは省略しない形式（`758-761`）が既定。
 - 著者・タイトル・略誌名・発行年が足りないと、コピーできない。
 
@@ -191,7 +194,7 @@ src/
   router.js / state.js     画面の切り替え・アプリの状態
   ui/                      画面部品（library, uploadView, importPanel, viewer,
                            markerPanel, bibliographyPanel, sidebar, navigation,
-                           evernotePanel, confirmDialog, icons）
+                           evernotePanel, translatePanel, confirmDialog, icons）
   import/                  取り込み（fileValidation, importer）
   pdf/pdfjs.js             PDF.js の準備・描画・テキストレイヤー
   highlights/              マーカーの位置計算（geometry）・色（colors）
@@ -199,6 +202,7 @@ src/
                            結果の変換（parsers）、自動取得の流れ（autofill）
   citation/                参考文献（vancouver）、書誌情報の入力確認（bibliographyForm）
   evernote/                Evernote に貼り付ける文章（format）
+  translate/               選んだ英文の翻訳（translator）
   storage/                 IndexedDB（db, paperRepository, highlightRepository）
   utils/                   検索・日本語の正規化・指紋・書式・並べ替え・設定の記憶
 tests/unit/                関数の自動テスト（Vitest）

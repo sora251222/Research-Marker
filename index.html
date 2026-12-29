@@ -355,7 +355,22 @@
                 <button type="button" class="marker-chip marker-chip--green" data-color="green">緑</button>
                 <button type="button" class="marker-chip marker-chip--pink" data-color="pink">ピンク</button>
                 <button type="button" class="marker-chip marker-chip--blue" data-color="blue">青</button>
+                <!-- 英文を選んだときだけ表示する -->
+                <button type="button" id="selection-translate" class="button button--small" hidden>訳す</button>
               </div>
+
+              <!-- 選んだ英文の訳（動きは src/ui/translatePanel.js） -->
+              <section id="translate-panel" class="translate-panel" aria-label="選んだ文章の訳" hidden>
+                <p class="translate-panel__title">機械翻訳（確認用）</p>
+                <p id="translate-result" class="translate-panel__result" lang="ja" aria-live="polite"></p>
+                <p id="translate-status" class="memo-status" role="status" aria-live="polite"></p>
+                <p class="note">否定・数値・薬の量は、必ず原文で確かめてください。</p>
+                <div class="button-row">
+                  <button type="button" id="translate-copy" class="button button--small" disabled>訳をコピー</button>
+                  <button type="button" id="translate-save" class="button button--small" disabled>マーカーを引いてメモに残す</button>
+                  <button type="button" id="translate-close" class="button button--small">閉じる</button>
+                </div>
+              </section>
             </section>
 
             <!-- 右側：パネル（書誌情報・マーカー・メモ・参考文献） -->
@@ -400,6 +415,7 @@
                   <div class="form-field">
                     <label for="bib-language" class="field-label">論文の言語</label>
                     <select id="bib-language" name="language" class="input">
+                      <option value="">未入力</option>
                       <option value="ja">日本語</option>
                       <option value="en">英語</option>
                     </select>

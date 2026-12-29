@@ -18,7 +18,7 @@ export const BIB_LIST_FIELDS = ['authors', 'authorsEn'];
  * @returns {{changes?: object, error?: string}}
  */
 export function readBibliographyForm(values, thisYear = new Date().getFullYear()) {
-  const changes = { language: values.language === 'en' ? 'en' : 'ja' };
+  const changes = { language: values.language === '' ? null : values.language === 'en' ? 'en' : 'ja' };
 
   for (const field of BIB_TEXT_FIELDS) {
     const text = String(values[field] ?? '').trim();

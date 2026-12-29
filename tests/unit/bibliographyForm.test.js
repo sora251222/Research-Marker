@@ -31,5 +31,6 @@ describe('readBibliographyForm', () => {
   it('言語は ja か en だけ（それ以外は ja）', () => {
     expect(readBibliographyForm({ language: 'en' }, 2026).changes.language).toBe('en');
     expect(readBibliographyForm({ language: 'fr' }, 2026).changes.language).toBe('ja');
+    expect(readBibliographyForm({ language: '' }, 2026).changes.language).toBeNull(); // 「未入力」を選んだとき
   });
 });

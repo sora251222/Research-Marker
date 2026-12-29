@@ -2,6 +2,7 @@
 // 例文は NLM の Citing Medicine / ICMJE のサンプルと、docs/spec.md 第10章の国内形式の例による
 import { describe, it, expect } from 'vitest';
 import {
+  resolveLanguage,
   formatVancouver,
   formatAuthors,
   formatPages,
@@ -153,5 +154,16 @@ describe('resolveStyle', () => {
     expect(resolveStyle({ language: 'en' }, DEFAULT_CITATION_SETTINGS)).toBe('nlm');
     expect(resolveStyle({}, DEFAULT_CITATION_SETTINGS)).toBe('domestic');
     expect(resolveStyle({ language: 'en' }, { ...DEFAULT_CITATION_SETTINGS, style: 'domestic' })).toBe('domestic');
+  });
+});
+
+describe('resolveLanguage', () => {
+  it('未設定なら、タイトルの文字から判定する', () => {
+    expect(resolveLanguage({ title: 'Symptoms experienced by Japanese women' })).toEqual({ value: 'en', isGuessed: true });
+    expect(resolveLanguage({ title: 'HbA1c と網膜症' })).toEqual({ value: 'ja', isGuessed: true });
+    expect(resolveLanguage({ title: null })).toEqual({ value: null, isGuessed: false });
+  });
+  it('設定されている言語は変えない', () => {
+    expect(resolveLanguage({ language: 'ja', title: 'English title' })).toEqual({ value: 'ja', isGuessed: false });
   });
 });

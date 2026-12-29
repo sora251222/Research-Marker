@@ -1611,6 +1611,39 @@ details[open] > .panel-title::after {
   font-size: var(--font-size-small);
 }
 
+/* 選んだ英文の訳（原文の近くに、画面に固定して出す） */
+.translate-panel {
+  position: fixed;
+  z-index: 20;
+  width: min(28rem, calc(100% - 1rem)); /* 100%：スクロールバーを除いた画面の幅 */
+  max-height: min(24rem, calc(100vh - 1rem));
+  overflow-y: auto;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-accent);
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
+}
+
+.translate-panel > * + * {
+  margin-top: var(--space-2);
+}
+
+.translate-panel__title {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+}
+
+.translate-panel__result {
+  line-height: var(--line-height-body);
+  overflow-wrap: anywhere;
+}
+
+.translate-panel__result:empty,
+.translate-panel .memo-status:empty {
+  display: none;
+}
+
 .selection-toolbar .marker-chip {
   min-height: 2.5rem;
   padding: var(--space-1) var(--space-2);

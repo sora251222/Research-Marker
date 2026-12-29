@@ -9,6 +9,8 @@
 //   ・書誌情報を推測で作らない（ない項目は「不足」として知らせる）
 //   ・入力された著者名・タイトル・略誌名の表記は変えない（ローマ字化・翻訳・略称化をしない）
 
+import { japaneseRatio } from '../utils/japanese.js';
+
 /** 参考文献の設定の既定値（docs/spec.md 第10章） */
 export const DEFAULT_CITATION_SETTINGS = {
   style: 'auto', // 'auto'：日本語論文は国内形式、英語論文はNLM形式 ／ 'domestic' ／ 'nlm'
@@ -20,12 +22,24 @@ export const DEFAULT_CITATION_SETTINGS = {
 export const ET_AL_OPTIONS = ['et al.', 'ほか', '他'];
 const MAX_LISTED_AUTHORS = 6;
 
+/**
+ * 論文の言語。設定されていなければ、タイトルの文字から判定する（どちらとも言えなければ null）。
+ * 判定した結果は保存しない。あとから JaLC などで取得した言語を、そのまま入れられるようにするため。
+ * @returns {{value: 'ja'|'en'|null, isGuessed: boolean}}
+ */
+export function resolveLanguage(paper) {
+  if (paper.language) return { value: paper.language === 'en' ? 'en' : 'ja', isGuessed: false };
+  const title = paper.title ?? '';
+  const value = japaneseRatio(title) > 0 ? 'ja' : /[A-Za-z]{2}/.test(title) ? 'en' : null;
+  return { value, isGuessed: value !== null };
+}
+
 /** 実際に使う書式（'auto' を論文の言語で決める） */
 export function resolveStyle(paper, settings) {
   if (settings.style === 'domestic' || settings.style === 'nlm') {
     return settings.style;
   }
-  return paper.language === 'en' ? 'nlm' : 'domestic';
+  return resolveLanguage(paper).value === 'en' ? 'nlm' : 'domestic';
 }
 
 /**
@@ -38,7 +52,7 @@ export function resolveStyle(paper, settings) {
 export function formatVancouver(paper, settings = DEFAULT_CITATION_SETTINGS) {
   const options = { ...DEFAULT_CITATION_SETTINGS, ...settings };
   const style = resolveStyle(paper, options);
-  const isJapaneseInNlm = style === 'nlm' && paper.language !== 'en';
+  const isJapaneseInNlm = style === 'nlm' && resolveLanguage(paper).value !== 'en';
   const missing = [];
   const warnings = [];
 

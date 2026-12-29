@@ -6,6 +6,8 @@
 
 import { onViewerEvent, getCurrentPageInfo, goToPageById } from './viewer.js';
 import { confirmAction } from './confirmDialog.js';
+import { openTranslation, closeTranslation } from './translatePanel.js';
+import { isEnglishText } from '../translate/translator.js';
 import { clientRectsToQuads, quadBounds, pointInQuad, compareHighlights } from '../highlights/geometry.js';
 import { DEFAULT_MARKER_COLOR, colorLabel, isValidColor } from '../highlights/colors.js';
 import {
@@ -55,6 +57,7 @@ export function initMarkerPanel() {
   elements = {
     display: document.getElementById('document-display'),
     toolbar: document.getElementById('selection-toolbar'),
+    translateButton: document.getElementById('selection-translate'),
     colors: document.getElementById('marker-colors'),
     addButton: document.getElementById('add-marker-button'),
     pageNote: document.getElementById('marker-page-note'),
@@ -93,6 +96,7 @@ export function initMarkerPanel() {
       createHighlightFromSelection(button.dataset.color);
     }
   });
+  elements.translateButton.addEventListener('click', translateSelection);
   elements.addButton.addEventListener('click', () => createHighlightFromSelection(state.color));
   elements.colors.addEventListener('click', (event) => {
     const button = event.target.closest('button[data-color]');
@@ -158,6 +162,7 @@ async function handlePaperOpened(bundle) {
 function handlePageRendered({ page, surface }) {
   state.pendingSelection = null;
   hideToolbar();
+  closeTranslation();
   drawHighlightLayer(surface, page.id);
   updateAddButton();
 
@@ -181,6 +186,7 @@ function handlePaperClosed() {
   state.selectedId = null;
   state.pendingSelection = null;
   hideToolbar();
+  closeTranslation();
   renderList();
   renderMemoEditor();
 }
@@ -214,7 +220,21 @@ function captureSelection() {
 
   state.pendingSelection = { range: range.cloneRange(), text, textLayer };
   updateAddButton();
+  elements.translateButton.hidden = !isEnglishText(text);
   showToolbarNear(range);
+}
+
+/** 選んだ英文を訳す。あとで選択が外れても保存できるよう、選んだ内容を渡しておく */
+function translateSelection() {
+  const pending = state.pendingSelection;
+  if (!pending) return;
+  hideToolbar();
+  openTranslation({
+    text: pending.text,
+    pageText: pending.textLayer.textContent,
+    range: pending.range,
+    onSave: (memo) => createHighlightFromSelection(state.color, { pending, memo }),
+  });
 }
 
 function updateAddButton() {
@@ -244,27 +264,32 @@ function hideToolbar() {
 
 // ---------- マーカーの作成 ----------
 
-async function createHighlightFromSelection(color) {
-  const pending = state.pendingSelection;
+/**
+ * 選んだ文章にマーカーを引いて保存する。
+ * @param {string} color
+ * @param {{pending?: object, memo?: string}} options pending：選んだ内容（省略時は今の選択）／memo：最初から入れておくメモ
+ * @returns {Promise<boolean>} 保存できたら true
+ */
+async function createHighlightFromSelection(color, { pending = state.pendingSelection, memo = '' } = {}) {
   const current = getCurrentPageInfo();
-  if (!pending || !current || state.isCreating) return;
+  if (!pending || !current || state.isCreating) return false;
 
   const surface = pending.textLayer.closest('.page-surface');
   if (!surface || surface.dataset.pageId !== current.page.id) {
     showStatus('error', 'ページが切り替わったため、もう一度文字を選んでください。');
-    return;
+    return false;
   }
 
   const quoteText = pending.text;
   if (quoteText.length > MAX_QUOTE_LENGTH) {
     showStatus('error', `一度に選べるのは ${MAX_QUOTE_LENGTH} 文字までです。範囲を分けてマーカーを引いてください。`);
-    return;
+    return false;
   }
 
   const quads = clientRectsToQuads(textRectsInRange(pending.range, pending.textLayer), surface.getBoundingClientRect());
   if (quads.length === 0) {
     showStatus('error', '選んだ文字の位置を取得できませんでした。もう一度選び直してください。');
-    return;
+    return false;
   }
 
   const now = new Date().toISOString();
@@ -282,7 +307,7 @@ async function createHighlightFromSelection(color) {
     quoteNormalized: normalizeForSearch(quoteText), // 検索用
     prefix: contextText(pending.textLayer, pending.range, 'before'),
     suffix: contextText(pending.textLayer, pending.range, 'after'),
-    memo: '',
+    memo,
     createdAt: now,
     updatedAt: now,
     deletedAt: null,
@@ -301,8 +326,10 @@ async function createHighlightFromSelection(color) {
     hideToolbar();
     await selectHighlight(saved.id, { goToPage: false });
     showStatus('success', `マーカー（${colorLabel(color)}・${saved.pageIndex}ページ目）を保存しました。右の「メモ」に書き込めます。`);
+    return true;
   } catch (error) {
     showStatus('error', `マーカーを保存できませんでした。${describeStorageError(error)}`);
+    return false;
   } finally {
     state.isCreating = false;
     updateAddButton();
