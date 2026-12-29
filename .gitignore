@@ -27,6 +27,9 @@ Thumbs.db
 # 個人の VSCode 設定（アプリには不要。PC には残す）
 .vscode/
 
+# Claude Code の、このPCだけの設定（共通の設定 .claude/settings.json は記録する）
+.claude/settings.local.json
+
 # 鍵ファイル（絶対に記録しない）
 *.pem
 *.key

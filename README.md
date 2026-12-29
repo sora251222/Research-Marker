@@ -27,6 +27,8 @@ Node.js 24 以上が必要です。VSCode のターミナル（PowerShell）で�
 4. コミットして `main` にプッシュする（テストに合格すると、公開版に自動で反映される）
 5. https://github.com/sora251222/Research-Marker/actions で緑のチェックを確かめる
 
+Claude Code に頼むときは、`/update 変えたいこと` で1〜3を、`/publish` で4〜5を進められます（手順は `.claude/skills/` にあります）。
+
 元に戻したいときは、そのコミットを取り消すコミット（`git revert`）を作ってプッシュします。
 
 ## どこを変えるか

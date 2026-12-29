@@ -137,6 +137,7 @@ Research-marker/
 ├ scripts/        補助スクリプト
 ├ docs/           設計資料
 ├ .github/workflows/  自動公開
+├ .claude/        Claude Code の設定と、改修（/update）・公開（/publish）の手順
 ├ README.md       使い方・改修の手順
 └ CLAUDE.md
 ```
