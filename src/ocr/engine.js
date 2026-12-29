@@ -22,19 +22,23 @@ export function createOcrEngine() {
   };
   worker.onerror = (event) => failAll(new Error(event.message || 'OCR を起動できませんでした'));
 
+  const request = (image, options) =>
+    new Promise((resolve, reject) => {
+      const id = (nextId += 1);
+      waiting.set(id, { resolve, reject });
+      worker.postMessage({ id, modelBase, image, ...options }, [image.data.buffer]);
+    });
+
   return {
     /**
      * 1ページ分の画像から文字を読み取る。
      * @param {ImageData} image
-     * @returns {Promise<Array<{text: string, score: number, quad: number[][]}>>} 位置はページ正規化座標
+     * @returns {Promise<Array<{text: string, score: number, quad: number[][], kana?: Array<[number, number]>}>>}
+     *   位置はページ正規化座標。kana は、大小のある仮名の [文字の位置, 大きさ]
      */
-    recognize(image) {
-      return new Promise((resolve, reject) => {
-        const id = (nextId += 1);
-        waiting.set(id, { resolve, reject });
-        worker.postMessage({ id, modelBase, image }, [image.data.buffer]);
-      });
-    },
+    recognize: (image) => request(image),
+    /** 読み取り済みの行に、仮名の大きさだけを加える（文字は読み取り直さない） */
+    measure: (image, knownLines) => request(image, { knownLines }),
     dispose() {
       worker.terminate();
       failAll(new Error('読み取りを中止しました'));

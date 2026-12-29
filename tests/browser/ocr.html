@@ -173,7 +173,26 @@ try {
   await openPaper(pc, 'スキャンのOCRテスト');
   await waitFor(layer, 30000);
   const renewed = await readStore('ocrResults');
-  check('前の形の記録：読み取り直し、前の結果も残す', renewed.length === 1 && renewed[0].format === 2 && renewed[0].previous?.engine === '前の形');
+  check('前の形の記録：読み取り直し、前の結果も残す', renewed.length === 1 && renewed[0].format === 3 && renewed[0].previous?.engine === '前の形');
+
+  // ---- 仮名の大きさがないだけの記録は、読み取り直さずに大きさを測る ----
+  check('仮名の大きさ：読み取った記録に添える', renewed[0].lines.some((line) => line.kana?.length > 0));
+  await new Promise((resolve) => {
+    const request = indexedDB.open('research-marker-local');
+    request.onsuccess = () => {
+      const transaction = request.result.transaction('ocrResults', 'readwrite');
+      const store = transaction.objectStore('ocrResults');
+      store.getAll().onsuccess = (event) => event.target.result.forEach(({ previous, lines, ...old }) => store.put({
+        ...old, format: 2, engine: '大きさなし', lines: lines.map(({ kana, ...line }) => line),
+      }));
+      transaction.oncomplete = () => { request.result.close(); resolve(); };
+    };
+  });
+  await openPaper(pc, 'スキャンのOCRテスト');
+  await waitFor(layer, 30000);
+  const [measured] = await readStore('ocrResults');
+  const plain = (lines) => JSON.stringify(lines.map(({ text, quad }) => ({ text, quad })));
+  check('仮名の大きさ：前の記録の文章を変えずに、大きさだけを加える', measured.format === 3 && measured.engine === '大きさなし' && plain(measured.lines) === plain(renewed[0].lines) && measured.lines.some((line) => line.kana?.length > 0) && measured.previous?.format === 2);
 
   // ---- 開き直し ----
   const saved = await readStore('ocrResults');

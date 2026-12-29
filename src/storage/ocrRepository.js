@@ -3,8 +3,12 @@
 
 import { runTransaction, requestToPromise } from './db.js';
 
-/** 記録の形の番号。2：読み取ったままの行だけを保存する（1 は、一部を PDF の文字に置き換えて保存していた） */
-export const OCR_FORMAT = 2;
+/**
+ * 記録の形の番号。3：読み取ったままの行に、仮名の大きさ（kana）を添える
+ * 2 は仮名の大きさがないだけなので、文字は読み取り直さずに使う。1 は、一部を PDF の文字に置き換えて保存していた
+ */
+export const OCR_FORMAT = 3;
+export const OCR_FORMAT_WITHOUT_KANA = 2;
 
 /** 論文のページごとの OCR の結果を返す */
 export async function listOcrResults(paperId) {

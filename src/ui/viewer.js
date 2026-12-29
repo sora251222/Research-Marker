@@ -217,8 +217,12 @@ function handleOcrUpdate() {
   updateToolbar();
   const surface = elements.display.querySelector('.page-surface');
   const page = viewer.bundle.pages[viewer.pageIndex];
-  if (!surface || surface.dataset.pageId !== page.id || surface.querySelector('.textLayer[data-source="ocr"]')) return;
-  if (!viewer.ocr?.getState(page).lines) return;
+  if (!surface || surface.dataset.pageId !== page.id) return;
+  const lines = viewer.ocr?.getState(page).lines;
+  if (!lines) return;
+  // もう重ねてあれば、読み間違いが直って文章が変わったときだけ、重ね直す
+  const layer = surface.querySelector('.textLayer[data-source="ocr"]');
+  if (layer && layer.textContent === lines.map((line) => line.text).join('')) return;
   // 利用者が文字を選んでいる最中なら、選択が消えないよう、終わるまで待つ
   const selection = window.getSelection();
   if (selection && !selection.isCollapsed && surface.contains(selection.anchorNode)) {

@@ -4,13 +4,14 @@
 
 import { createOcrEngine, OCR_ENGINE } from './engine.js';
 import { orderLines, preferPdfText, fixCitationNumbers, groupPdfLines, hasJapaneseLines } from './layout.js';
-import { listOcrResults, saveOcrResult, OCR_FORMAT } from '../storage/ocrRepository.js';
+import { collectKanaSizes, fixSmallKana } from './smallKana.js';
+import { listOcrResults, saveOcrResult, OCR_FORMAT, OCR_FORMAT_WITHOUT_KANA } from '../storage/ocrRepository.js';
 import { OPS } from 'pdfjs-dist';
 import { resolveLanguage } from '../citation/vancouver.js';
 import { findReferencePages } from '../citation/references.js';
 import { japaneseRatio } from '../utils/japanese.js';
 
-const RENDER_SCALE = 200 / 72; // 200dpi で描く（PDF の1ポイント = 1/72 インチ）
+const RENDER_SCALE = 300 / 72; // 300dpi で描く（PDF の1ポイント = 1/72 インチ）。200dpi では細い線が消え、仮名の大きさを測り間違える
 const MAX_IMAGE_SIDE = 3500; // 画像の長い辺の上限（メモリ不足を防ぐ）
 // 1ページ目の図形の座標がこれより多ければ、文字が図形として入っている可能性がある（実例のPDFは約33万）
 const OUTLINE_COORDINATES = 100000;
@@ -27,8 +28,10 @@ const OUTLINE_COORDINATES = 100000;
 export function createOcrQueue({ bundle, pdfDocument, getFileBlob, getPageIndex, autoStart, onUpdate }) {
   const { pages } = bundle;
   const results = new Map(); // ページID → 保存した結果
+  const unmeasured = new Map(); // ページID → 仮名の大きさをまだ測っていない、前の形の結果
   const pdfTexts = new Map(); // ページID → PDF に記録されている文字と位置
-  const displayLines = new Map(); // ページID → 画面で使う行（保存した結果を、PDF の正しい文字で補ったもの）
+  const displayLines = new Map(); // ページID → 画面で使う行（保存した結果の読み間違いを直したもの）
+  let kanaSizes = null; // 論文全体から求めた、仮名の標準の大きさ
   const lacksJapanese = new Map(); // ページID → 日本語の文字を取り出せないか
   let paper = bundle.paper;
   let trialPage = null; // 言語が分からない論文で、日本語かどうかを確かめるために読み取るページ
@@ -55,6 +58,7 @@ export function createOcrQueue({ bundle, pdfDocument, getFileBlob, getPageIndex,
     try {
       for (const result of await listOcrResults(paper.id)) {
         if (result.format === OCR_FORMAT) results.set(result.pageId, result);
+        if (result.format === OCR_FORMAT_WITHOUT_KANA) unmeasured.set(result.pageId, result);
       }
       for (const page of pages) {
         if (isStopped) return;
@@ -84,11 +88,17 @@ export function createOcrQueue({ bundle, pdfDocument, getFileBlob, getPageIndex,
         const image = await readPage(page);
         if (isStopped) return;
         engine ??= createOcrEngine();
-        const lines = orderLines(await engine.recognize(image)); // 読み取ったまま保存する
+        const known = unmeasured.get(page.id);
+        const lines = known ? await engine.measure(image, known.lines) : orderLines(await engine.recognize(image));
         const saved = await saveOcrResult({
-          pageId: page.id, paperId: paper.id, engine: OCR_ENGINE, format: OCR_FORMAT, lines, createdAt: new Date().toISOString(),
+          pageId: page.id, paperId: paper.id, engine: known?.engine ?? OCR_ENGINE, format: OCR_FORMAT,
+          lines, // 読み取ったまま保存する
+          createdAt: new Date().toISOString(),
         });
         results.set(page.id, saved);
+        // 比べる文字が増えたので、読み終えたページも直し直す
+        displayLines.clear();
+        kanaSizes = null;
         if (!isStopped) onUpdate();
       }
     } catch (error) {
@@ -164,11 +174,13 @@ export function createOcrQueue({ bundle, pdfDocument, getFileBlob, getPageIndex,
     return takeImage(context);
   }
 
-  /** 画面で使う行。保存した結果は変えず、使うときに英数字の行と文献番号を PDF の文字で補う */
+  /** 画面で使う行。保存した結果は変えず、使うときに小さい仮名を直し、英数字の行と文献番号を PDF の文字で補う */
   function getLines(page) {
     if (!displayLines.has(page.id)) {
       const pdfItems = pdfTexts.get(page.id) ?? [];
-      displayLines.set(page.id, fixCitationNumbers(preferPdfText(results.get(page.id).lines, pdfItems), pdfItems));
+      kanaSizes ??= collectKanaSizes([...results.values()].flatMap((result) => result.lines));
+      const lines = results.get(page.id).lines.map((line) => fixSmallKana(line, kanaSizes));
+      displayLines.set(page.id, fixCitationNumbers(preferPdfText(lines, pdfItems), pdfItems));
     }
     return displayLines.get(page.id);
   }
